@@ -1,0 +1,13 @@
+{
+  "extends": "../../dashboard/tsconfig.app.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/mindpool-theme.tsbuildinfo",
+    "baseUrl": ".",
+    "types": ["vite/client", "vitest/globals"],
+    "paths": {
+      "@/*": ["../../dashboard/src/*"]
+    }
+  },
+  "include": ["src", "overlay", "../../dashboard/src/vite-env.d.ts"],
+  "exclude": []
+}

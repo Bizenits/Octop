@@ -16,12 +16,13 @@ Octop 的主题是一整套前端。这个分支**没有改动 `dashboard/` 和 
 mindpool/theme/
 ├── theme.json              主题清单（id: mindpool-workbench）
 ├── vite.config.ts          复用上游 dashboard 的构建配置，去掉 PWA，输出到 build/
-├── overlayPlugin.ts        构建时把上游 4 个模块替换成下面的覆盖层
+├── overlayPlugin.ts        构建时把上游 5 个模块替换成下面的覆盖层
 ├── overlay/
 │   ├── routes.tsx          加 /home 路由，"/" 改为跳到 /home
 │   ├── sidebarNav.tsx      侧边栏顶部加"任务工作台"
 │   ├── sidebarNavLayout.ts 侧边栏自定义时不保存这一项（服务端只认上游的键）
-│   └── sw-register.ts      主题不注册 Service Worker（上游主题文档要求）
+│   ├── sw-register.ts      主题不注册 Service Worker（上游主题文档要求）
+│   └── themesApi.ts        修上游主题上传按钮的 422
 ├── src/TaskWorkbench/      工作台页面、任务模型、提交任务
 ├── src/i18n.ts             中英文文案
 └── scripts/build.sh        类型检查 + 单元测试 + 构建 + 打包 ZIP
@@ -38,8 +39,21 @@ mindpool/theme/
    ```
 
    打开新终端，运行 `octop run`，浏览器打开 http://127.0.0.1:8088 ，按向导建管理员账号，并在"设置 → 模型"里配一个模型，在"专家"页启动一个专家。已经装好 Octop 1.0.3b12 或更新版本的话跳过这一步。
-2. 打开 **应用设置 → 主题**（地址 `/admin/advanced?tab=themes`），点 **上传**，选 `mindpool-workbench.zip`。
-3. 在主题列表里对"Mindpool 任务工作台"点 **使用**，刷新页面，就会落到任务工作台首页。
+2. 把主题包解压到 Octop 的主题目录。上游 1.0.3b12 默认控制台的"上传"按钮有个问题（发出的请求格式不对，服务端回 HTTP 422），所以先用手动解压：
+
+   ```bash
+   mkdir -p ~/.octop/themes/mindpool-workbench
+   unzip -o mindpool-workbench.zip -d ~/.octop/themes/mindpool-workbench
+   ```
+
+   Windows（PowerShell）：
+
+   ```powershell
+   Expand-Archive mindpool-workbench.zip -DestinationPath "$HOME\.octop\themes\mindpool-workbench" -Force
+   ```
+
+   设置过 `OCTOP_HOME` 的话，换成 `$OCTOP_HOME/themes/mindpool-workbench`。解压后这个目录里应该直接有 `theme.json` 和 `dist/`。
+3. 打开 **应用设置 → 主题**（地址 `/admin/advanced?tab=themes`），对"Mindpool 任务工作台"点 **使用**，刷新页面，就会落到任务工作台首页。启用本主题后，主题页的"上传"按钮已修好，以后的新版本可以直接上传。
 4. 想换回原版：在同一页对"Octop Default"点使用。主题坏了打不开页面时，把 `~/.octop/config.json` 里的 `"theme"` 改回 `"default"`，或用 `OCTOP_THEME=default octop run` 启动。
 
 ## 从源码构建
@@ -73,4 +87,5 @@ bash mindpool/theme/scripts/build.sh
 - 首页一次只看当前选中专家的任务；换专家用页面上方的专家选择器。
 - 交任务时还不能附文件；需要上传文件的任务，先交任务，再点任务卡到对话页里补文件。
 - 交付物只能下载，预览要到对话页里看。
+- 上游默认控制台上传主题会报 HTTP 422（`themesApi.upload` 用了强制 JSON 的 `request()`）。本主题用覆盖层 `overlay/themesApi.ts` 修了，默认控制台里仍需手动解压安装。
 - 统一管理（服务端部署、OIDC 登录、工作/个人双模式）属于第二版。

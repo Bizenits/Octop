@@ -25,6 +25,10 @@ export const OVERLAYS: Record<string, string> = {
     THEME_DIR,
     "overlay/sidebarNavLayout.ts",
   ),
+  [path.join(DASHBOARD_SRC, "api/modules/themes")]: path.join(
+    THEME_DIR,
+    "overlay/themesApi.ts",
+  ),
   [path.join(DASHBOARD_SRC, "sw-register")]: path.join(
     THEME_DIR,
     "overlay/sw-register.ts",

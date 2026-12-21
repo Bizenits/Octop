@@ -1,0 +1,25 @@
+[project]
+name = "mindpool-ext"
+version = "0.1.0"
+description = "Mindpool work mode for Octop: device enrollment, policy bundles, model gateway, usage reporting."
+requires-python = ">=3.12"
+# Installed into the same environment as Octop (~/.octop/venv); not pinned
+# here so the extension follows whatever Octop build is installed.
+dependencies = ["httpx>=0.27"]
+
+[project.entry-points."octop.extensions"]
+mindpool = "mindpool_ext.extension:extension"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mindpool_ext"]
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+[tool.ruff.lint.per-file-ignores]
+# FastAPI dependencies are declared as argument defaults.
+"src/mindpool_ext/**/routes.py" = ["B008"]

@@ -1,0 +1,235 @@
+"""OpenAI-compatible model gateway for enrolled work devices.
+
+Devices authenticate with their device token as the API key. Provider keys
+stay on the server; every call is metered per user and device, and the policy's
+daily token quota is enforced before the call is forwarded.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import AsyncIterator
+from datetime import datetime
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+from .auth import DeviceAuthError, authenticate_device
+from .policy import WorkPolicy, resolve_routes
+from .runtime import ServerRuntime
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/mindpool/gw/v1", tags=["mindpool"])
+
+TICKET_HEADER = "X-Mindpool-Ticket"
+
+
+def _error(status: int, message: str, code: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=status,
+        content={"error": {"message": message, "type": "mindpool_gateway", "code": code}},
+    )
+
+
+def _day_start(tz_name: str) -> int:
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = ZoneInfo("UTC")
+    now = datetime.now(tz)
+    return int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+
+
+def _usage_of(payload: dict[str, Any]) -> tuple[int, int]:
+    usage = payload.get("usage") or {}
+    if not isinstance(usage, dict):
+        return 0, 0
+    return int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+
+
+@router.get("/models", summary="Models this device may call")
+async def list_models(request: Request) -> Response:
+    rt = ServerRuntime.of(request)
+    try:
+        authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _error(exc.status, exc.message, exc.code)
+    policy, _ = rt.policy()
+    routes = resolve_routes(policy, rt.provider_rows())
+    data = [{"id": r["id"], "object": "model", "owned_by": "mindpool"} for r in routes]
+    return JSONResponse({"object": "list", "data": data})
+
+
+@router.post("/chat/completions", summary="Chat completion through the company gateway")
+async def chat_completions(request: Request) -> Response:
+    rt = ServerRuntime.of(request)
+    try:
+        auth = authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _error(exc.status, exc.message, exc.code)
+    try:
+        body = await request.json()
+    except ValueError:
+        return _error(400, "request body is not JSON", "bad_request")
+    if not isinstance(body, dict):
+        return _error(400, "request body must be an object", "bad_request")
+
+    ticket = request.headers.get(TICKET_HEADER, "").strip()
+    session = rt.store.session_for_ticket(ticket, auth.device.device_id) if ticket else None
+    if session is None:
+        # Fail closed: a model call must belong to a registered work session.
+        return _error(403, "work session is not registered", "session_not_registered")
+
+    policy: WorkPolicy
+    policy, _ = rt.policy()
+    requested = str(body.get("model") or "")
+    rows = rt.provider_rows()
+    route = next((r for r in resolve_routes(policy, rows) if r["id"] == requested), None)
+    if route is None:
+        return _error(403, f"model {requested!r} is not allowed for work mode", "model_not_allowed")
+
+    if policy.daily_token_quota > 0:
+        used = rt.store.tokens_since(auth.device.user_id, _day_start(rt.timezone()))
+        if used >= policy.daily_token_quota:
+            return _error(429, "daily token quota used up", "quota_exceeded")
+
+    provider = next((p for p in rows if p.name == route["provider"]), None)
+    if provider is None or not provider.api_key:
+        return _error(503, "upstream provider is not configured", "upstream_missing")
+
+    from octop.infra.agents.providers.probe import provider_headers
+
+    base_url = (provider.base_url or "https://api.openai.com/v1").rstrip("/")
+    headers = {
+        **provider_headers(provider),
+        "Authorization": f"Bearer {provider.api_key}",
+        "Content-Type": "application/json",
+    }
+    upstream_body = dict(body)
+    upstream_body["model"] = route["model"]
+    stream = bool(upstream_body.get("stream"))
+    if stream:
+        opts = dict(upstream_body.get("stream_options") or {})
+        opts["include_usage"] = True
+        upstream_body["stream_options"] = opts
+
+    meter = _Meter(rt, auth.device.user_id, auth.device.device_id, route, session)
+    url = f"{base_url}/chat/completions"
+    client = rt.http()
+    if not stream:
+        try:
+            resp = await client.post(url, json=upstream_body, headers=headers)
+        except httpx.HTTPError as exc:
+            meter.finish("upstream_error")
+            logger.warning("mindpool gateway: upstream %s failed: %s", route["provider"], exc)
+            return _error(502, "upstream request failed", "upstream_error")
+        try:
+            payload = resp.json()
+        except ValueError:
+            payload = {}
+        if isinstance(payload, dict):
+            meter.add(*_usage_of(payload))
+            if resp.status_code < 400:
+                payload["model"] = requested
+        meter.finish("ok" if resp.status_code < 400 else f"http_{resp.status_code}")
+        return JSONResponse(status_code=resp.status_code, content=payload)
+
+    req = client.build_request("POST", url, json=upstream_body, headers=headers)
+    try:
+        upstream = await client.send(req, stream=True)
+    except httpx.HTTPError as exc:
+        meter.finish("upstream_error")
+        logger.warning("mindpool gateway: upstream %s failed: %s", route["provider"], exc)
+        return _error(502, "upstream request failed", "upstream_error")
+    if upstream.status_code >= 400:
+        raw = await upstream.aread()
+        await upstream.aclose()
+        meter.finish(f"http_{upstream.status_code}")
+        return Response(
+            content=raw,
+            status_code=upstream.status_code,
+            media_type=upstream.headers.get("content-type", "application/json"),
+        )
+    return StreamingResponse(
+        _relay_sse(upstream, meter, requested),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
+async def _relay_sse(
+    upstream: httpx.Response, meter: _Meter, model_id: str
+) -> AsyncIterator[bytes]:
+    status = "ok"
+    try:
+        async for line in upstream.aiter_lines():
+            if line.startswith("data:"):
+                data = line[5:].strip()
+                if data and data != "[DONE]":
+                    try:
+                        chunk = json.loads(data)
+                    except ValueError:
+                        chunk = None
+                    if isinstance(chunk, dict):
+                        meter.add(*_usage_of(chunk))
+                        chunk["model"] = model_id
+                        line = "data: " + json.dumps(chunk, ensure_ascii=False)
+            yield (line + "\n").encode("utf-8")
+    except httpx.HTTPError:
+        status = "stream_error"
+        raise
+    finally:
+        await upstream.aclose()
+        meter.finish(status)
+
+
+class _Meter:
+    def __init__(
+        self,
+        rt: ServerRuntime,
+        user_id: int,
+        device_id: str,
+        route: dict[str, Any],
+        session: dict[str, Any],
+    ):
+        self._rt = rt
+        self._session = session
+        self._user_id = user_id
+        self._device_id = device_id
+        self._route = route
+        self._t0 = time.monotonic()
+        self._in = 0
+        self._out = 0
+        self._done = False
+
+    def add(self, input_tokens: int, output_tokens: int) -> None:
+        # Streamed usage arrives once, in the last chunk; keep the largest seen.
+        self._in = max(self._in, input_tokens)
+        self._out = max(self._out, output_tokens)
+
+    def finish(self, status: str) -> None:
+        if self._done:
+            return
+        self._done = True
+        try:
+            self._rt.store.record_gateway_call(
+                user_id=self._user_id,
+                device_id=self._device_id,
+                model=self._route["id"],
+                provider=self._route["provider"],
+                upstream_model=self._route["model"],
+                input_tokens=self._in,
+                output_tokens=self._out,
+                latency_ms=int((time.monotonic() - self._t0) * 1000),
+                status=status,
+                session_id=str(self._session.get("session_id", "")),
+                project_alias=str(self._session.get("project_alias", "")),
+            )
+        except Exception:
+            logger.exception("mindpool gateway: could not record usage")

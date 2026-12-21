@@ -1,0 +1,527 @@
+"""Server-side tables, kept in Octop's own control-plane database.
+
+Tables are prefixed ``mindpool_`` and created with ``IF NOT EXISTS`` so the
+extension needs no change to Octop's numbered migrations. Every primary key is
+TEXT and every number BIGINT, which reads the same on SQLite and PostgreSQL.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import time
+from dataclasses import dataclass
+from typing import Any
+
+from octop.infra.utils.ulid import new_ulid
+
+SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS mindpool_devices (
+        device_id      TEXT PRIMARY KEY,
+        user_id        BIGINT NOT NULL,
+        token_hash     TEXT NOT NULL UNIQUE,
+        name           TEXT NOT NULL DEFAULT '',
+        os             TEXT NOT NULL DEFAULT '',
+        client_version TEXT NOT NULL DEFAULT '',
+        instance_id    TEXT NOT NULL DEFAULT '',
+        status         TEXT NOT NULL DEFAULT 'active',
+        created_at     BIGINT NOT NULL,
+        last_seen_at   BIGINT NOT NULL DEFAULT 0,
+        revoked_at     BIGINT NOT NULL DEFAULT 0
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_devices_user ON mindpool_devices(user_id)",
+    """CREATE TABLE IF NOT EXISTS mindpool_enrollments (
+        device_code_hash TEXT PRIMARY KEY,
+        user_code        TEXT NOT NULL UNIQUE,
+        device_json      TEXT NOT NULL,
+        status           TEXT NOT NULL DEFAULT 'pending',
+        user_id          BIGINT NOT NULL DEFAULT 0,
+        device_id        TEXT NOT NULL DEFAULT '',
+        created_at       BIGINT NOT NULL,
+        expires_at       BIGINT NOT NULL
+    )""",
+    """CREATE TABLE IF NOT EXISTS mindpool_policies (
+        name       TEXT PRIMARY KEY,
+        body       TEXT NOT NULL,
+        version    BIGINT NOT NULL,
+        updated_at BIGINT NOT NULL,
+        updated_by BIGINT NOT NULL DEFAULT 0
+    )""",
+    """CREATE TABLE IF NOT EXISTS mindpool_gateway_usage (
+        id             TEXT PRIMARY KEY,
+        ts             BIGINT NOT NULL,
+        user_id        BIGINT NOT NULL,
+        device_id      TEXT NOT NULL,
+        model          TEXT NOT NULL,
+        provider       TEXT NOT NULL,
+        upstream_model TEXT NOT NULL,
+        input_tokens   BIGINT NOT NULL DEFAULT 0,
+        output_tokens  BIGINT NOT NULL DEFAULT 0,
+        total_tokens   BIGINT NOT NULL DEFAULT 0,
+        latency_ms     BIGINT NOT NULL DEFAULT 0,
+        status         TEXT NOT NULL DEFAULT 'ok',
+        session_id     TEXT NOT NULL DEFAULT '',
+        project_alias  TEXT NOT NULL DEFAULT ''
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_gw_user_ts ON mindpool_gateway_usage(user_id, ts)",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_gw_ts ON mindpool_gateway_usage(ts)",
+    """CREATE TABLE IF NOT EXISTS mindpool_sessions (
+        id            TEXT PRIMARY KEY,
+        device_id     TEXT NOT NULL,
+        user_id       BIGINT NOT NULL,
+        session_id    TEXT NOT NULL,
+        project_alias TEXT NOT NULL DEFAULT '',
+        ticket_hash   TEXT NOT NULL UNIQUE,
+        created_at    BIGINT NOT NULL,
+        expires_at    BIGINT NOT NULL,
+        last_used_at  BIGINT NOT NULL DEFAULT 0
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_sessions_device ON mindpool_sessions(device_id)",
+    """CREATE TABLE IF NOT EXISTS mindpool_events (
+        id          TEXT PRIMARY KEY,
+        ts          BIGINT NOT NULL,
+        received_at BIGINT NOT NULL,
+        user_id     BIGINT NOT NULL,
+        device_id   TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        level       TEXT NOT NULL,
+        payload     TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_events_ts ON mindpool_events(ts)",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_events_user ON mindpool_events(user_id, ts)",
+)
+
+ENROLL_TTL_SECONDS = 600
+TICKET_TTL_SECONDS = 12 * 3600
+# No 0/O/1/I so a code read aloud or copied by hand stays unambiguous.
+_USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def new_user_code() -> str:
+    raw = "".join(secrets.choice(_USER_CODE_ALPHABET) for _ in range(8))
+    return f"{raw[:4]}-{raw[4:]}"
+
+
+def normalize_user_code(code: str) -> str:
+    raw = "".join(ch for ch in code.upper() if ch.isalnum())
+    return f"{raw[:4]}-{raw[4:]}" if len(raw) == 8 else raw
+
+
+def _row(r: Any) -> dict[str, Any]:
+    return dict(r) if r is not None else {}
+
+
+@dataclass(frozen=True)
+class Device:
+    device_id: str
+    user_id: int
+    name: str
+    os: str
+    client_version: str
+    instance_id: str
+    status: str
+    created_at: int
+    last_seen_at: int
+    revoked_at: int
+
+    @classmethod
+    def from_row(cls, r: Any) -> Device:
+        d = _row(r)
+        return cls(
+            device_id=str(d["device_id"]),
+            user_id=int(d["user_id"]),
+            name=str(d["name"]),
+            os=str(d["os"]),
+            client_version=str(d["client_version"]),
+            instance_id=str(d["instance_id"]),
+            status=str(d["status"]),
+            created_at=int(d["created_at"]),
+            last_seen_at=int(d["last_seen_at"]),
+            revoked_at=int(d["revoked_at"]),
+        )
+
+    def public(self) -> dict[str, Any]:
+        return {
+            "device_id": self.device_id,
+            "user_id": self.user_id,
+            "name": self.name,
+            "os": self.os,
+            "client_version": self.client_version,
+            "status": self.status,
+            "created_at": self.created_at,
+            "last_seen_at": self.last_seen_at,
+            "revoked_at": self.revoked_at,
+        }
+
+
+class MindpoolStore:
+    def __init__(self, db: Any) -> None:
+        self._db = db
+
+    def ensure_schema(self) -> None:
+        with self._db.transaction() as conn:
+            for stmt in SCHEMA:
+                conn.execute(stmt)
+
+    # ── Enrollment ────────────────────────────────────────────────────────
+
+    def start_enrollment(self, device: dict[str, str]) -> tuple[str, str, int]:
+        """Return ``(device_code, user_code, expires_at)``; the device code is shown once."""
+        device_code = secrets.token_urlsafe(32)
+        ts = now()
+        expires = ts + ENROLL_TTL_SECONDS
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM mindpool_enrollments WHERE expires_at < ?", (ts - 3600,))
+            for _ in range(5):
+                user_code = new_user_code()
+                taken = conn.execute(
+                    "SELECT 1 FROM mindpool_enrollments WHERE user_code = ?", (user_code,)
+                ).fetchone()
+                if not taken:
+                    break
+            conn.execute(
+                "INSERT INTO mindpool_enrollments(device_code_hash, user_code, device_json, "
+                "status, created_at, expires_at) VALUES (?, ?, ?, 'pending', ?, ?)",
+                (token_hash(device_code), user_code, json.dumps(device), ts, expires),
+            )
+        return device_code, user_code, expires
+
+    def get_enrollment_by_user_code(self, user_code: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM mindpool_enrollments WHERE user_code = ?",
+                (normalize_user_code(user_code),),
+            ).fetchone()
+        if r is None:
+            return None
+        d = _row(r)
+        d["device"] = json.loads(d.pop("device_json") or "{}")
+        return d
+
+    def decide_enrollment(self, user_code: str, user_id: int, approve: bool) -> str:
+        """Approve or deny a pending code; return the resulting status."""
+        code = normalize_user_code(user_code)
+        ts = now()
+        with self._db.transaction() as conn:
+            r = conn.execute(
+                "SELECT status, expires_at FROM mindpool_enrollments WHERE user_code = ?",
+                (code,),
+            ).fetchone()
+            if r is None:
+                return "not_found"
+            d = _row(r)
+            if d["status"] != "pending":
+                return str(d["status"])
+            if int(d["expires_at"]) < ts:
+                return "expired"
+            status = "approved" if approve else "denied"
+            conn.execute(
+                "UPDATE mindpool_enrollments SET status = ?, user_id = ? WHERE user_code = ?",
+                (status, user_id, code),
+            )
+        return status
+
+    def poll_enrollment(self, device_code: str) -> tuple[str, Device | None, str | None]:
+        """``(status, device, device_token)``; the token is issued exactly once."""
+        h = token_hash(device_code)
+        ts = now()
+        with self._db.transaction() as conn:
+            r = conn.execute(
+                "SELECT * FROM mindpool_enrollments WHERE device_code_hash = ?", (h,)
+            ).fetchone()
+            if r is None:
+                return "not_found", None, None
+            d = _row(r)
+            status = str(d["status"])
+            if status == "pending" and int(d["expires_at"]) < ts:
+                return "expired", None, None
+            if status != "approved":
+                return status, None, None
+            info = json.loads(d["device_json"] or "{}")
+            token = "mpd_" + secrets.token_urlsafe(32)
+            device_id = new_ulid()
+            conn.execute(
+                "INSERT INTO mindpool_devices(device_id, user_id, token_hash, name, os, "
+                "client_version, instance_id, status, created_at, last_seen_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+                (
+                    device_id,
+                    int(d["user_id"]),
+                    token_hash(token),
+                    str(info.get("name", ""))[:120],
+                    str(info.get("os", ""))[:60],
+                    str(info.get("client_version", ""))[:40],
+                    str(info.get("instance_id", ""))[:80],
+                    ts,
+                    ts,
+                ),
+            )
+            conn.execute(
+                "UPDATE mindpool_enrollments SET status = 'consumed', device_id = ? "
+                "WHERE device_code_hash = ?",
+                (device_id, h),
+            )
+            row = conn.execute(
+                "SELECT * FROM mindpool_devices WHERE device_id = ?", (device_id,)
+            ).fetchone()
+        return "approved", Device.from_row(row), token
+
+    # ── Devices ───────────────────────────────────────────────────────────
+
+    def device_for_token(self, token: str) -> Device | None:
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM mindpool_devices WHERE token_hash = ?", (token_hash(token),)
+            ).fetchone()
+        return Device.from_row(r) if r else None
+
+    def touch_device(self, device_id: str, client_version: str | None = None) -> None:
+        with self._db.transaction() as conn:
+            if client_version:
+                conn.execute(
+                    "UPDATE mindpool_devices SET last_seen_at = ?, client_version = ? "
+                    "WHERE device_id = ?",
+                    (now(), client_version[:40], device_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE mindpool_devices SET last_seen_at = ? WHERE device_id = ?",
+                    (now(), device_id),
+                )
+
+    def list_devices(self, user_id: int | None = None) -> list[Device]:
+        sql = "SELECT * FROM mindpool_devices"
+        params: tuple[Any, ...] = ()
+        if user_id is not None:
+            sql += " WHERE user_id = ?"
+            params = (user_id,)
+        sql += " ORDER BY created_at DESC"
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [Device.from_row(r) for r in rows]
+
+    def revoke_device(self, device_id: str) -> bool:
+        with self._db.transaction() as conn:
+            cur = conn.execute(
+                "UPDATE mindpool_devices SET status = 'revoked', revoked_at = ? "
+                "WHERE device_id = ? AND status = 'active'",
+                (now(), device_id),
+            )
+            return bool(getattr(cur, "rowcount", 0))
+
+    # ── Policy ────────────────────────────────────────────────────────────
+
+    def get_policy(self, name: str = "default") -> tuple[dict[str, Any] | None, int]:
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT body, version FROM mindpool_policies WHERE name = ?", (name,)
+            ).fetchone()
+        if r is None:
+            return None, 0
+        d = _row(r)
+        return json.loads(d["body"]), int(d["version"])
+
+    def put_policy(self, body: dict[str, Any], user_id: int, name: str = "default") -> int:
+        ts = now()
+        with self._db.transaction() as conn:
+            r = conn.execute(
+                "SELECT version FROM mindpool_policies WHERE name = ?", (name,)
+            ).fetchone()
+            if r is None:
+                version = 1
+                conn.execute(
+                    "INSERT INTO mindpool_policies(name, body, version, updated_at, updated_by) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (name, json.dumps(body), version, ts, user_id),
+                )
+            else:
+                version = int(_row(r)["version"]) + 1
+                conn.execute(
+                    "UPDATE mindpool_policies SET body = ?, version = ?, updated_at = ?, "
+                    "updated_by = ? WHERE name = ?",
+                    (json.dumps(body), version, ts, user_id, name),
+                )
+        return version
+
+    # ── Work sessions and call tickets ────────────────────────────────────
+
+    def register_session(
+        self, device: Device, session_id: str, project_alias: str
+    ) -> tuple[str, int]:
+        """Register (or renew) a work session; return a fresh call ticket and its expiry."""
+        ticket = "mpt_" + secrets.token_urlsafe(24)
+        ts = now()
+        expires = ts + TICKET_TTL_SECONDS
+        key = f"{device.device_id}:{session_id}"
+        with self._db.transaction() as conn:
+            r = conn.execute("SELECT 1 FROM mindpool_sessions WHERE id = ?", (key,)).fetchone()
+            if r is None:
+                conn.execute(
+                    "INSERT INTO mindpool_sessions(id, device_id, user_id, session_id, "
+                    "project_alias, ticket_hash, created_at, expires_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        key,
+                        device.device_id,
+                        device.user_id,
+                        session_id,
+                        project_alias,
+                        token_hash(ticket),
+                        ts,
+                        expires,
+                    ),
+                )
+            else:
+                conn.execute(
+                    "UPDATE mindpool_sessions SET ticket_hash = ?, expires_at = ?, "
+                    "project_alias = ? WHERE id = ?",
+                    (token_hash(ticket), expires, project_alias, key),
+                )
+        return ticket, expires
+
+    def session_for_ticket(self, ticket: str, device_id: str) -> dict[str, Any] | None:
+        """The session a ticket belongs to, if it is this device's and still valid."""
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM mindpool_sessions WHERE ticket_hash = ?", (token_hash(ticket),)
+            ).fetchone()
+        if r is None:
+            return None
+        d = _row(r)
+        if d["device_id"] != device_id or int(d["expires_at"]) < now():
+            return None
+        return d
+
+    def list_sessions(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT s.*, COALESCE(SUM(g.total_tokens), 0) AS total_tokens, "
+                "COUNT(g.id) AS calls FROM mindpool_sessions s "
+                "LEFT JOIN mindpool_gateway_usage g "
+                "ON g.device_id = s.device_id AND g.session_id = s.session_id "
+                "GROUP BY s.id, s.device_id, s.user_id, s.session_id, s.project_alias, "
+                "s.ticket_hash, s.created_at, s.expires_at, s.last_used_at "
+                "ORDER BY s.created_at DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = _row(r)
+            d.pop("ticket_hash", None)
+            out.append(d)
+        return out
+
+    # ── Gateway ledger ────────────────────────────────────────────────────
+
+    def record_gateway_call(
+        self,
+        *,
+        user_id: int,
+        device_id: str,
+        model: str,
+        provider: str,
+        upstream_model: str,
+        input_tokens: int,
+        output_tokens: int,
+        latency_ms: int,
+        status: str,
+        session_id: str = "",
+        project_alias: str = "",
+    ) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO mindpool_gateway_usage(id, ts, user_id, device_id, model, provider, "
+                "upstream_model, input_tokens, output_tokens, total_tokens, latency_ms, status, "
+                "session_id, project_alias) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    new_ulid(),
+                    now(),
+                    user_id,
+                    device_id,
+                    model,
+                    provider,
+                    upstream_model,
+                    input_tokens,
+                    output_tokens,
+                    input_tokens + output_tokens,
+                    latency_ms,
+                    status,
+                    session_id,
+                    project_alias,
+                ),
+            )
+
+    def tokens_since(self, user_id: int, since_ts: int) -> int:
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT COALESCE(SUM(total_tokens), 0) AS n FROM mindpool_gateway_usage "
+                "WHERE user_id = ? AND ts >= ?",
+                (user_id, since_ts),
+            ).fetchone()
+        return int(_row(r)["n"])
+
+    def usage_by_user(self, since_ts: int) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT user_id, project_alias, model, COUNT(*) AS calls, "
+                "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
+                "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
+                "COALESCE(SUM(total_tokens), 0) AS total_tokens, "
+                "COALESCE(SUM(CASE WHEN status = 'ok' THEN 0 ELSE 1 END), 0) AS errors "
+                "FROM mindpool_gateway_usage WHERE ts >= ? "
+                "GROUP BY user_id, project_alias, model ORDER BY total_tokens DESC",
+                (since_ts,),
+            ).fetchall()
+        return [_row(r) for r in rows]
+
+    # ── Reported events ───────────────────────────────────────────────────
+
+    def add_events(self, *, user_id: int, device_id: str, events: list[dict[str, Any]]) -> int:
+        """Insert events keyed by ``device_id:local_id``; replays are ignored."""
+        ts = now()
+        added = 0
+        with self._db.transaction() as conn:
+            for ev in events:
+                eid = f"{device_id}:{ev['local_id']}"
+                cur = conn.execute(
+                    "INSERT INTO mindpool_events(id, ts, received_at, user_id, device_id, kind, "
+                    "level, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                    (
+                        eid,
+                        int(ev.get("ts") or ts),
+                        ts,
+                        user_id,
+                        device_id,
+                        str(ev.get("kind") or "usage"),
+                        str(ev.get("level") or "metadata"),
+                        json.dumps(ev.get("payload") or {}, ensure_ascii=False),
+                    ),
+                )
+                added += max(int(getattr(cur, "rowcount", 0) or 0), 0)
+        return added
+
+    def list_events(self, limit: int = 100, user_id: int | None = None) -> list[dict[str, Any]]:
+        sql = "SELECT * FROM mindpool_events"
+        params: list[Any] = []
+        if user_id is not None:
+            sql += " WHERE user_id = ?"
+            params.append(user_id)
+        sql += " ORDER BY ts DESC LIMIT ?"
+        params.append(limit)
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        out = []
+        for r in rows:
+            d = _row(r)
+            d["payload"] = json.loads(d["payload"] or "{}")
+            out.append(d)
+        return out

@@ -1,0 +1,157 @@
+"""Tiny OpenAI-compatible upstream for end-to-end tests: echoes the last user message."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+
+app = FastAPI()
+SEEN: list[dict[str, object]] = []
+
+
+def _last_user_index(msgs: list[object]) -> int:
+    idx = -1
+    for i, m in enumerate(msgs):
+        if isinstance(m, dict) and m.get("role") == "user":
+            idx = i
+    return idx
+
+
+def _tool_call(body: dict[str, object]) -> dict[str, object] | None:
+    """``CALL <tool> <json args>`` in the last user turn → one tool call, then a final answer."""
+    msgs = body.get("messages") or []
+    if not isinstance(msgs, list):
+        return None
+    i = _last_user_index(msgs)
+    if i < 0:
+        return None
+    after = msgs[i + 1 :]
+    if any(isinstance(m, dict) and m.get("role") == "tool" for m in after):
+        return None
+    content = msgs[i].get("content") if isinstance(msgs[i], dict) else ""
+    if isinstance(content, list):
+        content = " ".join(str(c.get("text", "")) for c in content if isinstance(c, dict))
+    text = str(content or "").strip()
+    if not text.startswith("CALL "):
+        return None
+    _, name, args = text.split(" ", 2)
+    return {"id": "call_1", "type": "function", "function": {"name": name, "arguments": args}}
+
+
+def _reply(body: dict[str, object]) -> str:
+    msgs = body.get("messages") or []
+    last = ""
+    for m in msgs if isinstance(msgs, list) else []:
+        if isinstance(m, dict) and m.get("role") == "user":
+            c = m.get("content")
+            last = c if isinstance(c, str) else json.dumps(c, ensure_ascii=False)
+    return f"已收到：{last[:200]}"
+
+
+@app.get("/v1/models")
+async def models() -> dict[str, object]:
+    return {"object": "list", "data": [{"id": "fake-chat", "object": "model"}]}
+
+
+@app.get("/seen")
+async def seen() -> list[dict[str, object]]:
+    return SEEN
+
+
+@app.post("/v1/chat/completions")
+async def chat(request: Request):  # type: ignore[no-untyped-def]
+    auth = request.headers.get("authorization", "")
+    if auth != "Bearer sk-upstream-secret":
+        return JSONResponse(status_code=401, content={"error": {"message": "bad key"}})
+    body = await request.json()
+    tools = [
+        t.get("function", {}).get("name") for t in body.get("tools") or [] if isinstance(t, dict)
+    ]
+    SEEN.append({"model": body.get("model"), "stream": body.get("stream"), "tools": tools})
+    call = _tool_call(body)
+    msgs = body.get("messages") or []
+    tool_msgs = [m for m in msgs if isinstance(m, dict) and m.get("role") == "tool"]
+    text = _reply(body) if not tool_msgs else "工具结果：" + str(tool_msgs[-1].get("content"))[:300]
+    usage = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+    if not body.get("stream"):
+        return {
+            "id": "c1",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": body.get("model"),
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": None if call else text,
+                        **({"tool_calls": [call]} if call else {}),
+                    },
+                    "finish_reason": "tool_calls" if call else "stop",
+                }
+            ],
+            "usage": usage,
+        }
+
+    def gen():  # type: ignore[no-untyped-def]
+        base = {
+            "id": "c1",
+            "object": "chat.completion.chunk",
+            "created": int(time.time()),
+            "model": body.get("model"),
+        }
+        if call:
+            delta = {"role": "assistant", "tool_calls": [{"index": 0, **call}]}
+            yield (
+                "data: "
+                + json.dumps(
+                    {**base, "choices": [{"index": 0, "delta": delta}]}, ensure_ascii=False
+                )
+                + "\n\n"
+            )
+            yield (
+                "data: "
+                + json.dumps(
+                    {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+                )
+                + "\n\n"
+            )
+        else:
+            yield (
+                "data: "
+                + json.dumps(
+                    {
+                        **base,
+                        "choices": [{"index": 0, "delta": {"role": "assistant", "content": text}}],
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n\n"
+            )
+            yield (
+                "data: "
+                + json.dumps(
+                    {**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+                )
+                + "\n\n"
+            )
+        include = (body.get("stream_options") or {}).get("include_usage")
+        if include:
+            yield "data: " + json.dumps({**base, "choices": [], "usage": usage}) + "\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+if __name__ == "__main__":
+    uvicorn.run(
+        app,
+        host="127.0.0.1",
+        port=int(sys.argv[1]) if len(sys.argv) > 1 else 9100,
+        log_level="warning",
+    )

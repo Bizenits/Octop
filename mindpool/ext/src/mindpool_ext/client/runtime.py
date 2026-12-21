@@ -1,0 +1,527 @@
+"""Work-instance background loop: enroll, apply the bundle, report usage."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import platform
+import socket
+import time
+import uuid
+from typing import Any
+
+import httpx
+
+from .. import __version__
+from ..settings import load_settings
+from .projects import load_projects
+from .state import ClientState, load_state, public_view, save_state
+
+logger = logging.getLogger(__name__)
+
+GATEWAY_PROVIDER = "mindpool-gateway"
+GATEWAY_DISPLAY_NAME = "公司模型网关"
+CLIENT_VERSION_HEADER = "X-Mindpool-Client-Version"
+# Harness stamps the conversation (thread) id in this header on every model call.
+SESSION_HEADER = "X-Mindpool-Session"
+TICKET_HEADER = "X-Mindpool-Ticket"
+RELAY_PATH = "/api/mindpool/client/relay/v1"
+TICKET_MARGIN = 600
+USAGE_BATCH = 200
+TELEMETRY_INTERVAL = 60
+IDLE_INTERVAL = 10
+
+
+def _now() -> int:
+    return int(time.time())
+
+
+class ClientRuntime:
+    def __init__(self, server: Any) -> None:
+        self.server = server
+        self.state: ClientState = load_state()
+        self._task: asyncio.Task[None] | None = None
+        self._wake = asyncio.Event()
+        self._http: httpx.AsyncClient | None = None
+        self._relay_http: httpx.AsyncClient | None = None
+        self._last_bundle_at = 0.0
+        self._last_telemetry_at = 0.0
+
+    # ── lifecycle ─────────────────────────────────────────────────────────
+
+    @property
+    def server_url(self) -> str:
+        return load_settings().server_url
+
+    async def start(self) -> None:
+        install_session_header()
+        await self._repair_projects()
+        self._http = httpx.AsyncClient(
+            timeout=httpx.Timeout(20.0, connect=10.0),
+            headers={CLIENT_VERSION_HEADER: __version__},
+        )
+        idle = not self.state.device_token and not self.state.locked
+        if self.server_url and idle and not self._pending_alive():
+            await self.begin_enrollment()
+        save_state(self.state)
+        if self.state.device_token and self._gateway_provider_present():
+            # Rebuild the gateway provider so running experts pick up the
+            # session header installed above.
+            await self.apply_bundle()
+        self._task = asyncio.create_task(self._loop(), name="mindpool-client")
+
+    async def stop(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await self._task
+        for client in (self._http, self._relay_http):
+            if client is not None:
+                await client.aclose()
+
+    async def _repair_projects(self) -> None:
+        """Apply the onboarding workaround to experts that were built before it."""
+        from .projects import mark_onboarded, remove_nested_marker
+
+        runtime = getattr(self.server, "app_runtime", None)
+        if runtime is None:
+            return
+        registry = runtime.agent_registry
+        for project in load_projects():
+            if registry.get_row(project.agent_id) is None:
+                continue
+            try:
+                cfg = registry.get_config(project.agent_id)
+                mark_onboarded(cfg)
+                remove_nested_marker(project, cfg)
+                await registry.reload(project.agent_id)
+            except Exception:
+                logger.exception("mindpool: could not repair project %s", project.project_id)
+
+    def http(self) -> httpx.AsyncClient:
+        """Long-timeout client for relayed model calls."""
+        if self._relay_http is None:
+            self._relay_http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0))
+        return self._relay_http
+
+    def view(self) -> dict[str, Any]:
+        return public_view(self.state, self.server_url)
+
+    def kick(self) -> None:
+        self._last_bundle_at = 0.0
+        self._wake.set()
+
+    # ── enrollment ────────────────────────────────────────────────────────
+
+    def _pending_alive(self) -> bool:
+        p = self.state.pending
+        return bool(p) and int(p.get("expires_at", 0)) > _now()
+
+    async def begin_enrollment(self) -> dict[str, Any]:
+        """Ask the server for a fresh user code. Drops any old token."""
+        url = self.server_url
+        if not url:
+            self.state.status = "unconfigured"
+            return self.view()
+        assert self._http is not None
+        body = {
+            "name": socket.gethostname()[:120],
+            "os": f"{platform.system()} {platform.release()}"[:60],
+            "client_version": __version__,
+            "instance_id": self.state.instance_id,
+        }
+        try:
+            resp = await self._http.post(f"{url}/api/mindpool/enroll/start", json=body)
+            resp.raise_for_status()
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            self.state.status = "not_enrolled"
+            self.state.last_error = f"无法连接公司服务器：{exc}"
+            save_state(self.state)
+            return self.view()
+        self.state.device_token = ""
+        self.state.device = {}
+        self.state.user = {}
+        self.state.sessions = {}
+        self.state.pending = {
+            "device_code": data["device_code"],
+            "user_code": data["user_code"],
+            "verification_path": data.get("verification_path", ""),
+            "expires_at": int(data.get("expires_at", 0)),
+            "interval": int(data.get("interval", 5)),
+        }
+        self.state.status = "pending"
+        self.state.last_error = ""
+        save_state(self.state)
+        self._wake.set()
+        return self.view()
+
+    async def _poll_enrollment(self) -> None:
+        assert self._http is not None
+        p = self.state.pending
+        try:
+            resp = await self._http.post(
+                f"{self.server_url}/api/mindpool/enroll/poll",
+                json={"device_code": p["device_code"]},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            self.state.last_error = f"无法连接公司服务器：{exc}"
+            return
+        status = data.get("status")
+        if status == "approved":
+            self.state.device_token = data["device_token"]
+            self.state.device = data.get("device") or {}
+            self.state.user = data.get("user") or {}
+            self.state.pending = {}
+            self.state.status = "enrolled"
+            self.state.last_error = ""
+            save_state(self.state)
+            logger.info("mindpool: enrolled as %s", self.state.user.get("label"))
+            self.kick()
+        elif status in ("denied", "expired", "not_found", "consumed"):
+            self.state.pending = {}
+            self.state.status = "not_enrolled"
+            self.state.last_error = {
+                "denied": "入网请求被拒绝",
+                "expired": "入网码已过期，请重新获取",
+            }.get(status, "入网请求已失效，请重新获取")
+            save_state(self.state)
+
+    # ── bundle ────────────────────────────────────────────────────────────
+
+    def _auth(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.state.device_token}"}
+
+    async def sync_bundle(self) -> None:
+        assert self._http is not None
+        try:
+            resp = await self._http.get(
+                f"{self.server_url}/api/mindpool/device/bundle", headers=self._auth()
+            )
+        except httpx.HTTPError as exc:
+            self.state.status = "offline"
+            self.state.last_error = f"无法连接公司服务器，先用已缓存的配置：{exc}"
+            save_state(self.state)
+            return
+        if resp.status_code in (401, 403):
+            self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+            return
+        if resp.status_code == 426:
+            self._lock("upgrade_required", _message(resp, "需要升级客户端后才能继续使用工作模式"))
+            return
+        if resp.status_code >= 400:
+            self.state.last_error = f"同步配置失败：HTTP {resp.status_code}"
+            save_state(self.state)
+            return
+        bundle = resp.json()
+        changed = bundle.get("version") != self.state.bundle.get("version") or (
+            bundle.get("gateway") != self.state.bundle.get("gateway")
+        )
+        self.state.bundle = {k: v for k, v in bundle.items() if k not in ("device", "user")}
+        self.state.device = bundle.get("device") or self.state.device
+        self.state.user = bundle.get("user") or self.state.user
+        self.state.status = "enrolled"
+        self.state.last_sync_at = _now()
+        self.state.last_error = ""
+        save_state(self.state)
+        if changed or not self._gateway_provider_present():
+            await self.apply_bundle()
+
+    def _lock(self, status: str, message: str) -> None:
+        self.state.status = status
+        self.state.last_error = message
+        save_state(self.state)
+        try:
+            self._disable_gateway()
+        except Exception:
+            logger.exception("mindpool: could not disable the gateway provider")
+
+    def _gateway_provider_present(self) -> bool:
+        return self.server.services.provider_repo.get_by_name(GATEWAY_PROVIDER) is not None
+
+    def _disable_gateway(self) -> None:
+        repo = self.server.services.provider_repo
+        row = repo.get_by_name(GATEWAY_PROVIDER)
+        if row is not None:
+            repo.update(row.id, enabled=False, api_key=None)
+
+    async def apply_bundle(self) -> None:
+        """Point the local instance at the company gateway, as the bundle says."""
+        bundle = self.state.bundle
+        gw = bundle.get("gateway") or {}
+        models = [dict(m) for m in gw.get("models") or []]
+        repo = self.server.services.provider_repo
+        # Experts call the local relay; it registers the conversation and adds
+        # the device token and call ticket. The device token never sits in the
+        # provider table.
+        base_url = f"{self.local_base_url()}{RELAY_PATH}"
+        extra = json.dumps(
+            {"display_name": GATEWAY_DISPLAY_NAME, "stream_usage": True}, ensure_ascii=False
+        )
+        row = repo.get_by_name(GATEWAY_PROVIDER)
+        if row is None:
+            repo.create(
+                name=GATEWAY_PROVIDER,
+                kind="openai",
+                base_url=base_url,
+                api_key=self.state.relay_secret,
+                extra_json=extra,
+                models_json=json.dumps(models, ensure_ascii=False),
+                note="由 Mindpool 工作模式自动管理",
+            )
+        else:
+            repo.update(
+                row.id,
+                kind="openai",
+                base_url=base_url,
+                api_key=self.state.relay_secret,
+                extra_json=extra,
+                models_json=json.dumps(models, ensure_ascii=False),
+                enabled=True,
+            )
+        if bundle.get("lock_model_settings", True):
+            for other in repo.list_all():
+                if other.name != GATEWAY_PROVIDER and other.enabled:
+                    repo.update(other.id, enabled=False)
+        self._apply_approvals(bundle)
+        settings = self.server.services.settings_repo
+        cur_provider, cur_model = settings.get_active_model()
+        ids = [m.get("id") for m in models]
+        default = bundle.get("default_model") or (ids[0] if ids else "")
+        if default and (cur_provider != GATEWAY_PROVIDER or cur_model not in ids):
+            settings.set_active_model(GATEWAY_PROVIDER, default)
+        runtime = getattr(self.server, "app_runtime", None)
+        if runtime is not None:
+            await runtime.agent_registry.on_provider_changed(provider_name=GATEWAY_PROVIDER)
+            await runtime.agent_registry.on_provider_changed(active_model_changed=True)
+        logger.info("mindpool: applied policy v%s (%d models)", bundle.get("version"), len(ids))
+
+    def _apply_approvals(self, bundle: dict[str, Any]) -> None:
+        """Company approval rules: listed tools always wait for the employee."""
+        runtime = getattr(self.server, "app_runtime", None)
+        if runtime is None:
+            return
+        tools = [str(t) for t in bundle.get("approval_tools") or ["delete"] if str(t)]
+        registry = runtime.agent_registry
+        policy = registry.security.load().to_dict()
+        hitl = dict(policy.get("hitl") or {})
+        wanted = {"enabled": bool(tools), "tools": tools}
+        if all(hitl.get(k) == v for k, v in wanted.items()):
+            return
+        hitl.update(wanted)
+        hitl.setdefault("allowed_decisions", ["approve", "reject"])
+        policy["hitl"] = hitl
+        registry.save_security(policy)
+
+    def local_base_url(self) -> str:
+        cfg = getattr(self.server, "config", None)
+        port = int(getattr(cfg, "port", 8088) or 8088)
+        return f"http://127.0.0.1:{port}"
+
+    def gateway_url(self) -> str:
+        gw = self.state.bundle.get("gateway") or {}
+        return f"{self.server_url}{gw.get('base_url', '/api/mindpool/gw/v1')}"
+
+    def device_headers(self) -> dict[str, str]:
+        return {**self._auth(), CLIENT_VERSION_HEADER: __version__}
+
+    # ── work sessions ─────────────────────────────────────────────────────
+
+    def project_alias_for_thread(self, thread_id: str) -> str:
+        from .projects import load_projects
+
+        row = self.server.services.thread_repo.get(thread_id) if thread_id else None
+        agent_id = str(getattr(row, "agent_id", "") or "")
+        for p in load_projects():
+            if p.agent_id == agent_id:
+                return p.alias
+        return ""
+
+    async def ticket_for(self, conversation_id: str, *, renew: bool = False) -> str:
+        """Call ticket for a conversation, registering it with the server first if needed."""
+        assert self._http is not None
+        key = conversation_id or "unscoped"
+        cached = self.state.sessions.get(key)
+        if cached and not renew and int(cached.get("expires_at", 0)) - TICKET_MARGIN > _now():
+            return str(cached["ticket"])
+        session_id = str(cached["session_id"]) if cached else uuid.uuid4().hex
+        alias = self.project_alias_for_thread(conversation_id)
+        resp = await self._http.post(
+            f"{self.server_url}/api/mindpool/device/sessions",
+            json={"session_id": session_id, "project_alias": alias},
+            headers=self._auth(),
+        )
+        if resp.status_code in (401, 403):
+            self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+            raise SessionRefused(self.state.last_error)
+        if resp.status_code == 426:
+            self._lock("upgrade_required", _message(resp, "需要升级客户端"))
+            raise SessionRefused(self.state.last_error)
+        resp.raise_for_status()
+        data = resp.json()
+        self.state.sessions[key] = {
+            "session_id": session_id,
+            "ticket": data["ticket"],
+            "expires_at": int(data["expires_at"]),
+            "alias": alias,
+        }
+        now = _now()
+        self.state.sessions = {
+            k: v
+            for k, v in self.state.sessions.items()
+            if int(v.get("expires_at", 0)) > now - 7 * 86400
+        }
+        save_state(self.state)
+        return str(data["ticket"])
+
+    def mark_offline(self, error: str) -> None:
+        if self.state.status == "enrolled":
+            self.state.status = "offline"
+        self.state.last_error = f"无法连接公司服务器：{error}"
+        save_state(self.state)
+        self._wake.set()
+
+    # ── usage reporting ───────────────────────────────────────────────────
+
+    def _usage_rows(self) -> list[dict[str, Any]]:
+        with self.server.services.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, ts, agent_id, thread_id, model, input_tokens, output_tokens, "
+                "total_tokens, model_calls, source FROM usage_log WHERE id > ? ORDER BY id LIMIT ?",
+                (self.state.usage_cursor, USAGE_BATCH),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def _title(self, thread_id: str, cache: dict[str, str]) -> str:
+        if not thread_id:
+            return ""
+        if thread_id not in cache:
+            row = self.server.services.thread_repo.get(thread_id)
+            cache[thread_id] = str(getattr(row, "title", "") or "") if row else ""
+        return cache[thread_id]
+
+    async def push_usage(self) -> None:
+        assert self._http is not None
+        level = self.state.bundle.get("record_level") or "summary"
+        while True:
+            rows = self._usage_rows()
+            if not rows:
+                return
+            titles: dict[str, str] = {}
+            aliases = {p.agent_id: p.alias for p in load_projects()}
+            events = []
+            for r in rows:
+                payload = {k: r[k] for k in r if k not in ("id", "ts")}
+                payload["project_alias"] = aliases.get(str(r["agent_id"]), "")
+                if level == "summary":
+                    payload["title"] = self._title(str(r["thread_id"]), titles)
+                events.append(
+                    {
+                        "local_id": f"usage:{r['id']}",
+                        "ts": int(r["ts"]),
+                        "kind": "usage",
+                        "level": level,
+                        "payload": payload,
+                    }
+                )
+            try:
+                resp = await self._http.post(
+                    f"{self.server_url}/api/mindpool/device/events",
+                    json={"events": events},
+                    headers=self._auth(),
+                )
+            except httpx.HTTPError:
+                return  # retried on the next tick; rows stay in usage_log
+            if resp.status_code in (401, 403):
+                self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+                return
+            if resp.status_code >= 400:
+                return
+            self.state.usage_cursor = int(rows[-1]["id"])
+            self.state.events_sent += len(events)
+            save_state(self.state)
+
+    # ── loop ──────────────────────────────────────────────────────────────
+
+    async def _tick(self) -> float:
+        if not self.server_url:
+            self.state.status = "unconfigured"
+            return IDLE_INTERVAL
+        if self.state.locked:
+            return IDLE_INTERVAL * 6
+        if not self.state.device_token:
+            if self._pending_alive():
+                await self._poll_enrollment()
+                return float(self.state.pending.get("interval", 5)) if self.state.pending else 1
+            if self.state.pending:
+                self.state.pending = {}
+                self.state.status = "not_enrolled"
+                self.state.last_error = "入网码已过期，请重新获取"
+                save_state(self.state)
+            return IDLE_INTERVAL
+        now = time.monotonic()
+        refresh = float(self.state.bundle.get("refresh_seconds") or 300)
+        if now - self._last_bundle_at >= refresh or self.state.status == "offline":
+            self._last_bundle_at = now
+            await self.sync_bundle()
+        if not self.state.locked and now - self._last_telemetry_at >= TELEMETRY_INTERVAL:
+            self._last_telemetry_at = now
+            await self.push_usage()
+        return 30.0 if self.state.status == "offline" else float(TELEMETRY_INTERVAL)
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                delay = await self._tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("mindpool client tick failed")
+                delay = IDLE_INTERVAL
+            self._wake.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), timeout=delay)
+
+
+class SessionRefused(Exception):
+    """The server refused to register a work session (device revoked, upgrade needed)."""
+
+
+def install_session_header() -> None:
+    """Have harness stamp the conversation id on every gateway call.
+
+    Upstream only turns ``ProviderConfig.session_header`` on for Magpie and
+    OpenCode. Wrapping the lookup in the one module that builds provider
+    configs adds the Mindpool gateway without touching Octop's files.
+    """
+    from octop.infra.agents.providers import store
+
+    current = store.session_header_for_provider
+    if getattr(current, "_mindpool", False):
+        return
+
+    def lookup(provider_name: Any, base_url: Any = None, extra: Any = None) -> str | None:
+        if str(provider_name or "") == GATEWAY_PROVIDER:
+            return SESSION_HEADER
+        found: str | None = current(provider_name, base_url, extra=extra)
+        return found
+
+    lookup._mindpool = True  # type: ignore[attr-defined]
+    store.session_header_for_provider = lookup
+
+
+def _message(resp: httpx.Response, fallback: str) -> str:
+    try:
+        data = resp.json()
+    except ValueError:
+        return fallback
+    code = data.get("code") if isinstance(data, dict) else None
+    return {
+        "device_revoked": "这台电脑的工作模式已被管理员停用，需要重新入网",
+        "user_disabled": "你的公司账号已停用",
+        "upgrade_required": "需要升级客户端后才能继续使用工作模式",
+    }.get(str(code), fallback)

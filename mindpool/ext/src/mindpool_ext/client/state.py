@@ -1,0 +1,117 @@
+"""Work-instance state kept in ``$OCTOP_HOME/mindpool/client.json`` (mode 0600)."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..settings import mindpool_dir
+
+# not_enrolled → pending → enrolled ⇄ offline; revocation → locked.
+STATUSES = (
+    "unconfigured",
+    "not_enrolled",
+    "pending",
+    "enrolled",
+    "offline",
+    "locked",
+    "upgrade_required",
+)
+
+
+@dataclass
+class ClientState:
+    instance_id: str = ""
+    status: str = "not_enrolled"
+    device_token: str = ""
+    device: dict[str, Any] = field(default_factory=dict)
+    user: dict[str, Any] = field(default_factory=dict)
+    bundle: dict[str, Any] = field(default_factory=dict)
+    last_sync_at: int = 0
+    last_error: str = ""
+    pending: dict[str, Any] = field(default_factory=dict)
+    usage_cursor: int = 0
+    events_sent: int = 0
+    # Key the local gateway provider uses to reach this instance's relay.
+    relay_secret: str = ""
+    # Conversation (thread) id → registered work session and its call ticket.
+    sessions: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    @property
+    def locked(self) -> bool:
+        return self.status in ("locked", "upgrade_required")
+
+
+def state_path() -> Path:
+    return mindpool_dir() / "client.json"
+
+
+def load_state() -> ClientState:
+    path = state_path()
+    data: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data = raw
+        except (OSError, ValueError):
+            data = {}
+    known = {k: v for k, v in data.items() if k in ClientState.__dataclass_fields__}
+    state = ClientState(**known)
+    if not state.instance_id:
+        state.instance_id = uuid.uuid4().hex
+    if not state.relay_secret:
+        state.relay_secret = "mpr_" + secrets.token_urlsafe(32)
+    return state
+
+
+def save_state(state: ClientState) -> None:
+    path = state_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    payload = json.dumps(asdict(state), ensure_ascii=False, indent=2)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(payload)
+    os.replace(tmp, path)
+
+
+def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
+    """Status for the local dashboard; never includes the device token."""
+    pending = state.pending or {}
+    bundle = state.bundle or {}
+    gw = bundle.get("gateway") or {}
+    return {
+        "role": "work",
+        "server_url": server_url,
+        "status": state.status if server_url else "unconfigured",
+        "user": state.user,
+        "device": state.device,
+        "pending": {
+            "user_code": pending.get("user_code", ""),
+            "verification_url": (
+                f"{server_url}{pending.get('verification_path', '')}" if pending else ""
+            ),
+            "expires_at": pending.get("expires_at", 0),
+        }
+        if pending
+        else None,
+        "policy": {
+            "version": bundle.get("version", 0),
+            "models": [m.get("id") for m in gw.get("models") or []],
+            "default_model": bundle.get("default_model", ""),
+            "daily_token_quota": bundle.get("daily_token_quota", 0),
+            "record_level": bundle.get("record_level", ""),
+            "lock_model_settings": bundle.get("lock_model_settings", True),
+        }
+        if bundle
+        else None,
+        "last_sync_at": state.last_sync_at,
+        "last_error": state.last_error,
+        "events_sent": state.events_sent,
+    }

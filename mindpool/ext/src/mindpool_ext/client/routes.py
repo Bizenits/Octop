@@ -1,0 +1,523 @@
+"""Work-role HTTP routes (local Octop login) and the lock middleware."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from octop.api.deps import current_user, require_admin
+
+from ..settings import mindpool_dir
+from .projects import (
+    PROJECT_TOOLS_DISABLED,
+    Project,
+    ProjectError,
+    load_projects,
+    mark_onboarded,
+    open_native,
+    project_alias,
+    project_instructions,
+    resolve_inside,
+    save_projects,
+    scan_overview,
+    validate_folder,
+    workspace_host_path,
+)
+from .runtime import ClientRuntime
+
+router = APIRouter(prefix="/api/mindpool/client", tags=["mindpool"])
+
+
+def _rt(request: Request) -> ClientRuntime:
+    rt: ClientRuntime = request.app.state.mindpool_client
+    return rt
+
+
+@router.get("/status", summary="Work-mode enrollment and policy status")
+async def status(request: Request, _: Any = Depends(current_user)) -> dict[str, Any]:
+    return _rt(request).view()
+
+
+@router.post("/enroll", summary="Get a new enrollment code from the company server")
+async def enroll(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+    return await _rt(request).begin_enrollment()
+
+
+@router.post("/sync", summary="Fetch the work policy now")
+async def sync(request: Request, _: Any = Depends(current_user)) -> dict[str, Any]:
+    rt = _rt(request)
+    if rt.state.device_token and not rt.state.locked:
+        await rt.sync_bundle()
+        await rt.push_usage()
+    return rt.view()
+
+
+class ServerBody(BaseModel):
+    server_url: str = Field(min_length=8, max_length=300, description="https://ai.example.com")
+
+
+@router.put("/server", summary="Set the company server address")
+async def set_server(
+    body: ServerBody, request: Request, _: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    url = body.server_url.strip().rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        return JSONResponse(  # type: ignore[return-value]
+            status_code=400, content={"message": "地址需要以 http:// 或 https:// 开头"}
+        )
+    if os.environ.get("MINDPOOL_SERVER_URL"):
+        return JSONResponse(  # type: ignore[return-value]
+            status_code=409,
+            content={"message": "地址由环境变量 MINDPOOL_SERVER_URL 指定，这里改不了"},
+        )
+    path = mindpool_dir() / "config.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data: dict[str, Any] = {}
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8")) or {}
+        except ValueError:
+            data = {}
+    data.update({"role": "work", "server_url": url})
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    rt = _rt(request)
+    return await rt.begin_enrollment()
+
+
+# Paths a locked work instance still serves, so the dashboard can load and
+# explain why it is locked.
+_LOCKED_ALLOW = (
+    "/api/mindpool/",
+    "/api/auth/",
+    "/api/health",
+    "/api/i18n",
+    "/api/setup",
+    "/api/settings/timezone",
+    "/api/app-config",
+    "/api/themes",
+    "/api/users/me",
+    "/api/filesystem",
+)
+_MODEL_SETTINGS = ("/api/admin/providers", "/api/providers", "/api/admin/security")
+_PROVIDER_WRITE_ALLOW = ("/api/providers/active-model",)
+
+
+def install_lock_middleware(app: Any, rt: ClientRuntime) -> None:
+    @app.middleware("http")  # type: ignore[untyped-decorator]
+    async def _mindpool_lock(
+        request: Request, call_next: Callable[[Request], Awaitable[Any]]
+    ) -> Any:
+        path = request.url.path
+        if path.startswith("/api/"):
+            if rt.state.locked and not path.startswith(_LOCKED_ALLOW):
+                return JSONResponse(
+                    status_code=423,
+                    content={
+                        "code": "MINDPOOL_LOCKED",
+                        "message": rt.state.last_error or "工作模式已锁定",
+                    },
+                )
+            if (
+                request.method not in ("GET", "HEAD", "OPTIONS")
+                and path.startswith(_MODEL_SETTINGS)
+                and not path.startswith(_PROVIDER_WRITE_ALLOW)
+                and rt.state.device_token
+                and rt.state.bundle.get("lock_model_settings", True)
+            ):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "code": "MINDPOOL_MANAGED",
+                        "message": "工作模式的模型和审批规则由公司统一管理，不能在这里修改",
+                    },
+                )
+        return await call_next(request)
+
+
+# ── Folder projects ──────────────────────────────────────────────────────────
+
+projects_router = APIRouter(prefix="/api/mindpool/projects", tags=["mindpool"])
+
+
+def _project_error(exc: ProjectError, status: int = 400) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"code": exc.code, "message": exc.message})
+
+
+def _find(project_id: str) -> Project | None:
+    return next((p for p in load_projects() if p.project_id == project_id), None)
+
+
+def _overview_path(project_id: str) -> Any:
+    return mindpool_dir() / "overviews" / f"{project_id}.json"
+
+
+def _save_overview(project_id: str, ov: dict[str, Any]) -> None:
+    path = _overview_path(project_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(ov, ensure_ascii=False), encoding="utf-8")
+
+
+def _load_overview(project_id: str) -> dict[str, Any] | None:
+    path = _overview_path(project_id)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _project_view(request: Request, p: Project) -> dict[str, Any]:
+    server = _rt(request).server
+    row = server.app_runtime.agent_registry.get_row(p.agent_id) if server.app_runtime else None
+    return {
+        **p.public(),
+        "folder_exists": Path(p.path).is_dir(),
+        "agent_state": str(getattr(row, "state", "") or "missing") if row else "missing",
+    }
+
+
+@projects_router.get("", summary="Folder projects on this computer")
+async def list_projects(request: Request, _: Any = Depends(current_user)) -> list[dict[str, Any]]:
+    return [_project_view(request, p) for p in load_projects()]
+
+
+class ProjectCreateBody(BaseModel):
+    path: str = Field(min_length=1, max_length=1000, description="Absolute folder path.")
+    name: str | None = Field(default=None, max_length=80)
+
+
+@projects_router.post("", summary="Make a folder a project")
+async def create_project(
+    body: ProjectCreateBody, request: Request, user: Any = Depends(current_user)
+) -> Any:
+    from octop.infra.agents.manager import AgentCreateSpec
+
+    rt = _rt(request)
+    projects = load_projects()
+    try:
+        folder, existing = validate_folder(body.path, projects)
+    except ProjectError as exc:
+        return _project_error(exc)
+    if existing is not None:
+        return {**_project_view(request, existing), "duplicate": True}
+    name = (body.name or folder.name).strip()[:80] or folder.name
+    ov = scan_overview(folder)
+    registry = rt.server.app_runtime.agent_registry
+    taken = {str(getattr(r, "name", "")) for r in registry.list_rows() if r.user_id == user.id}
+    agent_name = name
+    n = 2
+    while agent_name in taken:
+        agent_name = f"{name} ({n})"
+        n += 1
+    spec = AgentCreateSpec(
+        name=agent_name,
+        user_id=user.id,
+        description=f"项目文件夹：{folder.name}",
+        system_prompt=project_instructions(name, ov),
+        config={
+            "backend": {"type": "filesystem", "root_dir": str(folder), "virtual_mode": True},
+            "tools_disabled": list(PROJECT_TOOLS_DISABLED),
+        },
+        icon_name="folder",
+    )
+
+    async def _onboard(new_row: Any, _workspace: Any) -> None:
+        # Runs before the expert first starts, so harness sees the marker on
+        # its first graph build (instructions and approvals depend on it).
+        mark_onboarded(registry.get_config(new_row.agent_id))
+
+    row = await registry.create(spec, workspace_initializer=_onboard)
+    project = Project(
+        project_id=uuid.uuid4().hex[:12],
+        name=name,
+        path=str(folder),
+        agent_id=row.agent_id,
+        alias=project_alias(str(folder)),
+        created_at=int(time.time()),
+    )
+    save_projects([*projects, project])
+    _save_overview(project.project_id, ov)
+    return {**_project_view(request, project), "overview": ov, "duplicate": False}
+
+
+@projects_router.get("/{project_id}", summary="One project with its opening overview")
+async def get_project(
+    project_id: str, request: Request, refresh: bool = False, _: Any = Depends(current_user)
+) -> Any:
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    ov = None if refresh else _load_overview(project_id)
+    if ov is None and Path(p.path).is_dir():
+        ov = scan_overview(Path(p.path))
+        _save_overview(project_id, ov)
+        registry = _rt(request).server.app_runtime.agent_registry
+        with contextlib.suppress(Exception):
+            await registry.update(p.agent_id, system_prompt=project_instructions(p.name, ov))
+    return {**_project_view(request, p), "overview": ov}
+
+
+@projects_router.delete("/{project_id}", summary="Remove a project (the folder is kept)")
+async def delete_project(
+    project_id: str, request: Request, _: Any = Depends(current_user)
+) -> dict[str, bool]:
+    projects = load_projects()
+    p = next((x for x in projects if x.project_id == project_id), None)
+    if p is None:
+        return {"removed": False}
+    registry = _rt(request).server.app_runtime.agent_registry
+    if registry.get_row(p.agent_id) is not None:
+        await registry.delete(p.agent_id)
+    save_projects([x for x in projects if x.project_id != project_id])
+    _overview_path(project_id).unlink(missing_ok=True)
+    return {"removed": True}
+
+
+def _checkpoint_root(p: Project, registry: Any) -> Path | None:
+    try:
+        cfg = registry.get_config(p.agent_id)
+    except Exception:
+        return None
+    ws = workspace_host_path(cfg) if isinstance(cfg, dict) else None
+    if ws is None:
+        return None
+    return ws / str(cfg.get("system_files_path") or ".octop") / "file_checkpoints"
+
+
+def _read_turns(p: Project, registry: Any) -> list[dict[str, Any]]:
+    """Every checkpointed turn of a project, newest first, from upstream checkpoint files."""
+    root = _checkpoint_root(p, registry)
+    turns: list[dict[str, Any]] = []
+    if root is None or not root.is_dir():
+        return turns
+    for tdir in root.iterdir():
+        if not tdir.is_dir():
+            continue
+        for f in tdir.glob("*.json"):
+            try:
+                at = int(f.stat().st_mtime)
+                data = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            changes = data.get("changes") if isinstance(data, dict) else None
+            files = []
+            for c in changes if isinstance(changes, list) else []:
+                if not isinstance(c, dict):
+                    continue
+                before, after = c.get("before"), c.get("after")
+                op = "added" if before is None else ("deleted" if after is None else "modified")
+                files.append({"path": str(c.get("path") or ""), "op": op})
+            turns.append(
+                {
+                    "thread_id": tdir.name,
+                    "message_id": f.stem,
+                    "at": at,
+                    "reverted": bool(data.get("reverted")) if isinstance(data, dict) else False,
+                    "files": files,
+                }
+            )
+    turns.sort(key=lambda t: t["at"], reverse=True)
+    return turns
+
+
+def _rel(p: Project, host_path: str) -> str:
+    root = Path(p.path)
+    try:
+        return Path(host_path).relative_to(root).as_posix()
+    except ValueError:
+        return host_path.lstrip("/")
+
+
+@projects_router.get("/{project_id}/turns", summary="Turns that changed files, newest first")
+async def project_turns(
+    project_id: str, request: Request, limit: int = 50, _: Any = Depends(current_user)
+) -> Any:
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    registry = _rt(request).server.app_runtime.agent_registry
+    turns = _read_turns(p, registry)[: max(1, min(limit, 200))]
+    threads = _rt(request).server.services.thread_repo
+    titles: dict[str, str] = {}
+    for t in turns:
+        tid = t["thread_id"]
+        if tid not in titles:
+            row = threads.get(tid)
+            titles[tid] = str(getattr(row, "title", "") or "") if row else ""
+        t["title"] = titles[tid]
+        t["agent_id"] = p.agent_id
+        for f in t["files"]:
+            f["rel"] = _rel(p, f["path"])
+    return turns
+
+
+@projects_router.get("/{project_id}/results", summary="Files the AI created or changed")
+async def project_results(project_id: str, request: Request, _: Any = Depends(current_user)) -> Any:
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    root = Path(p.path).resolve()
+    threads = _rt(request).server.services.thread_repo
+    seen: dict[str, dict[str, Any]] = {}
+    registry = _rt(request).server.app_runtime.agent_registry
+    for t in _read_turns(p, registry):
+        if t["reverted"]:
+            continue
+        for f in t["files"]:
+            rel = _rel(p, f["path"])
+            if f["op"] == "deleted" or rel in seen:
+                continue
+            target = (root / rel).resolve()
+            if not target.is_relative_to(root) or not target.is_file():
+                continue
+            stat = target.stat()
+            row = threads.get(t["thread_id"])
+            seen[rel] = {
+                "path": rel,
+                "name": target.name,
+                "size": stat.st_size,
+                "mtime": int(stat.st_mtime),
+                "op": f["op"],
+                "thread_id": t["thread_id"],
+                "message_id": t["message_id"],
+                "thread_title": str(getattr(row, "title", "") or "") if row else "",
+            }
+    return list(seen.values())
+
+
+class OpenBody(BaseModel):
+    path: str = Field(min_length=1, max_length=1000, description="Path inside the project.")
+    reveal: bool = Field(default=False, description="Show in Finder / Explorer instead of opening.")
+
+
+@projects_router.post("/{project_id}/open", summary="Open a project file with the system app")
+async def open_file(
+    project_id: str, body: OpenBody, request: Request, _: Any = Depends(current_user)
+) -> Any:
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"):
+        return JSONResponse(status_code=403, content={"message": "只能在这台电脑上打开文件"})
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    try:
+        target = resolve_inside(p, body.path)
+        open_native(target, reveal=body.reveal)
+    except ProjectError as exc:
+        return _project_error(exc)
+    return {"opened": True}
+
+
+class RewindBody(BaseModel):
+    apply: bool = Field(default=False, description="False: preview only.")
+    overwrite: list[str] = Field(
+        default_factory=list,
+        description="Project paths changed outside Mindpool since the turn that the user "
+        "chose to restore anyway.",
+    )
+
+
+@projects_router.post(
+    "/{project_id}/turns/{thread_id}/{message_id}/rewind",
+    summary="Preview or undo one turn's file changes in a project",
+)
+async def rewind_turn(
+    project_id: str,
+    thread_id: str,
+    message_id: str,
+    body: RewindBody,
+    request: Request,
+    user: Any = Depends(current_user),
+) -> Any:
+    """Upstream rewind, with checkpoint paths mapped into the folder's own view.
+
+    Upstream checkpoints store host paths; a folder-rooted expert's workspace
+    maps those again under the folder, so upstream's own rewind fails there.
+    Mapping each path to its ``/relative`` form first makes reads, writes and
+    deletes land on the real files.
+    """
+    from octop.api.common.workspace import require_agent_workspace
+    from octop.infra.agents.file_checkpoints import (
+        apply_rewind,
+        classify_rewind,
+        load_checkpoints,
+        mark_turn_reverted,
+    )
+    from octop.infra.utils.read_content import coerce_read_content
+
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    server = _rt(request).server
+    registry = server.app_runtime.agent_registry
+    cfg = registry.get_config(p.agent_id)
+    ws_host = workspace_host_path(cfg)
+    if ws_host is None:
+        return JSONResponse(status_code=409, content={"message": "找不到这个项目的改动记录"})
+    raw = load_checkpoints(ws_host, thread_id, message_id)
+    changes = []
+    for ch in raw:
+        rel = _rel(p, str(ch.get("path") or ""))
+        if rel.startswith("/") or rel.startswith(".."):
+            continue  # not inside this folder
+        changes.append({**ch, "path": "/" + rel})
+    workspace = await require_agent_workspace(p.agent_id, user=user, server=server, owner_only=True)
+    current: dict[str, str | None] = {}
+    for ch in changes:
+        path = ch["path"]
+        try:
+            current[path] = (
+                coerce_read_content(workspace.read_text(path)) if workspace.exists(path) else None
+            )
+        except Exception:
+            current[path] = None
+    groups = classify_rewind(changes, current)
+
+    def view(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            {
+                "path": c["path"].lstrip("/"),
+                "op": "added"
+                if c.get("before") is None
+                else ("deleted" if c.get("after") is None else "modified"),
+            }
+            for c in items
+        ]
+
+    forced = {"/" + x.lstrip("/") for x in body.overwrite}
+    blocked = [c for c in groups["unsafe"] if c["path"] not in forced]
+    result: dict[str, Any] = {
+        "safe": view(groups["safe"]),
+        "changed_outside": view(groups["unsafe"]),
+        "can_apply": not blocked and bool(groups["safe"] or groups["unsafe"]),
+        "applied": [],
+    }
+    if not body.apply:
+        return result
+    if blocked:
+        return JSONResponse(
+            status_code=409,
+            content={
+                **result,
+                "message": "有文件在这一轮之后被改过，请逐个确认是否覆盖",
+            },
+        )
+    todo = groups["safe"] + [c for c in groups["unsafe"] if c["path"] in forced]
+    applied = apply_rewind(workspace, todo)
+    if applied:
+        with contextlib.suppress(Exception):
+            mark_turn_reverted(ws_host, thread_id, message_id)
+    result["applied"] = [x.lstrip("/") for x in applied]
+    return result

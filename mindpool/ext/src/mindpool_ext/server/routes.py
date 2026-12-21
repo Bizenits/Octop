@@ -1,0 +1,311 @@
+"""Server-role HTTP routes: enrollment, device sync, and admin."""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from octop.api.deps import current_user, require_admin
+from octop.infra.errors import ErrorCode, OctopError
+
+from .. import __version__
+from .auth import DeviceAuthError, authenticate_device
+from .policy import WorkPolicy, build_bundle, resolve_routes, server_chat_models
+from .runtime import ServerRuntime
+from .store import ENROLL_TTL_SECONDS, now
+
+GATEWAY_PATH = "/api/mindpool/gw/v1"
+POLL_INTERVAL_SECONDS = 5
+MAX_EVENTS_PER_CALL = 500
+
+router = APIRouter(prefix="/api/mindpool", tags=["mindpool"])
+
+# Public start is unauthenticated; keep a crude per-IP cap so it cannot fill the table.
+_START_WINDOW = 600
+_START_MAX = 30
+_starts: dict[str, list[float]] = {}
+
+
+def _rt(request: Request) -> ServerRuntime:
+    return ServerRuntime.of(request)
+
+
+def _device_error(exc: DeviceAuthError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status, content={"code": exc.code, "message": exc.message})
+
+
+# ── Enrollment (device side, no Octop login) ─────────────────────────────────
+
+
+class EnrollStartBody(BaseModel):
+    name: str = Field(default="", max_length=120, description="Computer name shown to the user.")
+    os: str = Field(default="", max_length=60)
+    client_version: str = Field(default="", max_length=40)
+    instance_id: str = Field(default="", max_length=80)
+
+
+@router.post("/enroll/start", summary="Start device enrollment (device code flow)")
+async def enroll_start(body: EnrollStartBody, request: Request) -> dict[str, Any]:
+    host = request.client.host if request.client else ""
+    t = time.monotonic()
+    recent = [x for x in _starts.get(host, []) if t - x < _START_WINDOW]
+    if len(recent) >= _START_MAX:
+        raise HTTPException(status_code=429, detail="too many enrollment requests")
+    _starts[host] = [*recent, t]
+    device_code, user_code, expires_at = _rt(request).store.start_enrollment(body.model_dump())
+    return {
+        "device_code": device_code,
+        "user_code": user_code,
+        "verification_path": f"/mindpool/enroll?code={user_code}",
+        "expires_at": expires_at,
+        "expires_in": ENROLL_TTL_SECONDS,
+        "interval": POLL_INTERVAL_SECONDS,
+    }
+
+
+class EnrollPollBody(BaseModel):
+    device_code: str = Field(min_length=16, max_length=200)
+
+
+@router.post("/enroll/poll", summary="Poll an enrollment; returns the device token once approved")
+async def enroll_poll(body: EnrollPollBody, request: Request) -> dict[str, Any]:
+    rt = _rt(request)
+    status, device, token = rt.store.poll_enrollment(body.device_code)
+    if device is None or token is None:
+        return {"status": status}
+    return {
+        "status": "approved",
+        "device_token": token,
+        "device": device.public(),
+        "user": {"id": device.user_id, "label": rt.user_label(device.user_id)},
+    }
+
+
+# ── Enrollment (signed-in user approves) ─────────────────────────────────────
+
+
+@router.get("/enroll/lookup", summary="Look up a pending enrollment by its user code")
+async def enroll_lookup(
+    code: str, request: Request, user: Any = Depends(current_user)
+) -> dict[str, Any]:
+    row = _rt(request).store.get_enrollment_by_user_code(code)
+    if row is None:
+        raise OctopError(ErrorCode.NOT_FOUND, "code not found", status=404)
+    status = str(row["status"])
+    if status == "pending" and int(row["expires_at"]) < now():
+        status = "expired"
+    return {
+        "user_code": row["user_code"],
+        "status": status,
+        "device": row["device"],
+        "expires_at": row["expires_at"],
+        "you": {"id": user.id, "label": user.label},
+    }
+
+
+class EnrollDecisionBody(BaseModel):
+    user_code: str = Field(min_length=4, max_length=20)
+    approve: bool = True
+
+
+@router.post("/enroll/decide", summary="Approve or deny a pending enrollment as yourself")
+async def enroll_decide(
+    body: EnrollDecisionBody, request: Request, user: Any = Depends(current_user)
+) -> dict[str, str]:
+    status = _rt(request).store.decide_enrollment(body.user_code, user.id, body.approve)
+    if status == "not_found":
+        raise OctopError(ErrorCode.NOT_FOUND, "code not found", status=404)
+    return {"status": status}
+
+
+# ── Device sync (device token) ───────────────────────────────────────────────
+
+
+@router.get("/device/bundle", summary="Work configuration bundle for this device")
+async def device_bundle(request: Request) -> Any:
+    rt = _rt(request)
+    try:
+        auth = authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _device_error(exc)
+    policy, version = rt.policy()
+    bundle = build_bundle(policy, version, rt.provider_rows(), GATEWAY_PATH)
+    bundle["device"] = auth.device.public()
+    bundle["user"] = {"id": auth.device.user_id, "label": rt.user_label(auth.device.user_id)}
+    bundle["server_version"] = __version__
+    return bundle
+
+
+class DeviceEvent(BaseModel):
+    local_id: str = Field(min_length=1, max_length=80)
+    ts: int = 0
+    kind: str = Field(default="usage", max_length=40)
+    level: str = Field(default="metadata", max_length=20)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class DeviceEventsBody(BaseModel):
+    events: list[DeviceEvent] = Field(default_factory=list, max_length=MAX_EVENTS_PER_CALL)
+
+
+_SUMMARY_ONLY_FIELDS = ("title",)
+
+
+@router.post("/device/events", summary="Report usage events from a work instance")
+async def device_events(body: DeviceEventsBody, request: Request) -> Any:
+    rt = _rt(request)
+    try:
+        auth = authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _device_error(exc)
+    policy, _ = rt.policy()
+    events = []
+    for ev in body.events:
+        d = ev.model_dump()
+        if policy.record_level == "metadata":
+            # Keep only what the policy allows, whatever the device sent.
+            d["payload"] = {k: v for k, v in d["payload"].items() if k not in _SUMMARY_ONLY_FIELDS}
+            d["level"] = "metadata"
+        events.append(d)
+    added = rt.store.add_events(
+        user_id=auth.device.user_id, device_id=auth.device.device_id, events=events
+    )
+    return {"accepted": len(events), "added": added}
+
+
+class SessionBody(BaseModel):
+    session_id: str = Field(
+        min_length=8, max_length=80, description="Opaque id chosen by the device."
+    )
+    project_alias: str = Field(
+        default="", max_length=40, description="De-identified project label, never a path."
+    )
+
+
+@router.post("/device/sessions", summary="Register a work session and get a call ticket")
+async def device_register_session(body: SessionBody, request: Request) -> Any:
+    rt = _rt(request)
+    try:
+        auth = authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _device_error(exc)
+    ticket, expires_at = rt.store.register_session(auth.device, body.session_id, body.project_alias)
+    return {"ticket": ticket, "expires_at": expires_at}
+
+
+# ── The signed-in user's own devices ─────────────────────────────────────────
+
+
+@router.get("/me/devices", summary="My enrolled work devices")
+async def my_devices(request: Request, user: Any = Depends(current_user)) -> list[dict[str, Any]]:
+    return [d.public() for d in _rt(request).store.list_devices(user_id=user.id)]
+
+
+@router.post("/me/devices/{device_id}/revoke", summary="Revoke one of my devices")
+async def revoke_my_device(
+    device_id: str, request: Request, user: Any = Depends(current_user)
+) -> dict[str, bool]:
+    store = _rt(request).store
+    if not any(d.device_id == device_id for d in store.list_devices(user_id=user.id)):
+        raise OctopError(ErrorCode.NOT_FOUND, "device not found", status=404)
+    return {"revoked": store.revoke_device(device_id)}
+
+
+# ── Admin ────────────────────────────────────────────────────────────────────
+
+admin = APIRouter(prefix="/api/mindpool/admin", tags=["mindpool"])
+
+
+@admin.get("/devices", summary="All enrolled work devices")
+async def admin_devices(
+    request: Request, _: Any = Depends(require_admin())
+) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    labels: dict[int, str] = {}
+    out = []
+    for d in rt.store.list_devices():
+        if d.user_id not in labels:
+            labels[d.user_id] = rt.user_label(d.user_id)
+        out.append({**d.public(), "user_label": labels[d.user_id]})
+    return out
+
+
+@admin.post("/devices/{device_id}/revoke", summary="Revoke a device")
+async def admin_revoke(
+    device_id: str, request: Request, _: Any = Depends(require_admin())
+) -> dict[str, bool]:
+    return {"revoked": _rt(request).store.revoke_device(device_id)}
+
+
+@admin.get("/policy", summary="The work policy and the models it resolves to")
+async def admin_get_policy(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+    rt = _rt(request)
+    policy, version = rt.policy()
+    rows = rt.provider_rows()
+    return {
+        "version": version,
+        "policy": policy.model_dump(),
+        "resolved_models": resolve_routes(policy, rows),
+        "available_models": [
+            {"provider": m["provider_name"], "model": m["model"], "name": m.get("name")}
+            for m in server_chat_models(rows)
+        ],
+    }
+
+
+@admin.put("/policy", summary="Replace the work policy")
+async def admin_put_policy(
+    body: WorkPolicy, request: Request, user: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    version = _rt(request).store.put_policy(body.model_dump(), user.id)
+    return {"version": version, "policy": body.model_dump()}
+
+
+@admin.get("/usage", summary="Gateway usage per user and model")
+async def admin_usage(
+    request: Request, days: int = 7, _: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    days = max(1, min(days, 90))
+    rows = rt.store.usage_by_user(now() - days * 86400)
+    labels: dict[int, str] = {}
+    for r in rows:
+        uid = int(r["user_id"])
+        if uid not in labels:
+            labels[uid] = rt.user_label(uid)
+        r["user_label"] = labels[uid]
+    return {"days": days, "rows": rows}
+
+
+@admin.get("/sessions", summary="Registered work sessions")
+async def admin_sessions(
+    request: Request, _: Any = Depends(require_admin())
+) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    rows = rt.store.list_sessions()
+    labels: dict[int, str] = {}
+    for r in rows:
+        uid = int(r["user_id"])
+        if uid not in labels:
+            labels[uid] = rt.user_label(uid)
+        r["user_label"] = labels[uid]
+    return rows
+
+
+@admin.get("/events", summary="Recent usage events reported by work instances")
+async def admin_events(
+    request: Request, limit: int = 100, _: Any = Depends(require_admin())
+) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    events = rt.store.list_events(limit=max(1, min(limit, 500)))
+    labels: dict[int, str] = {}
+    for e in events:
+        uid = int(e["user_id"])
+        if uid not in labels:
+            labels[uid] = rt.user_label(uid)
+        e["user_label"] = labels[uid]
+    return events

@@ -1,0 +1,60 @@
+.statusBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 6px 12px;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 10px;
+  background: var(--fn-bg-elevated);
+}
+
+.statusText {
+  flex: 1;
+  min-width: 0;
+  color: var(--fn-text-secondary);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card {
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 14px;
+  background: var(--fn-bg-elevated);
+  padding: 20px;
+  max-width: 720px;
+}
+
+.card + .card {
+  margin-top: 16px;
+}
+
+.code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 28px;
+  letter-spacing: 4px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+  margin: 8px 0 12px;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.muted {
+  color: var(--fn-text-secondary);
+  font-size: 13px;
+}
+
+.title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+}

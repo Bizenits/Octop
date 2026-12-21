@@ -1,0 +1,218 @@
+.layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+  margin-top: 16px;
+}
+
+@media (max-width: 1200px) {
+  .layout {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+  .panel {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.left,
+.middle {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.box,
+.panel,
+.left {
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 14px;
+  background: var(--fn-bg-elevated);
+  padding: 14px;
+}
+
+.boxTitle {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fn-text-primary);
+}
+
+.projectList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.projectItem,
+.threadItem,
+.fileLink {
+  display: flex;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  color: var(--fn-text-primary);
+}
+
+.projectItem {
+  flex-direction: column;
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.projectItem:hover,
+.threadItem:hover {
+  background: var(--fn-bg-hover, rgba(0, 0, 0, 0.04));
+}
+
+.active {
+  background: var(--fn-bg-active, rgba(22, 119, 255, 0.08));
+}
+
+.projectName {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+
+.projectPath {
+  color: var(--fn-text-secondary);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.projectBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.projectBarText {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.warn {
+  border: 1px solid #faad14;
+  border-radius: 10px;
+  padding: 8px 12px;
+  color: #ad6800;
+  background: rgba(250, 173, 20, 0.08);
+}
+
+.muted {
+  color: var(--fn-text-secondary);
+  font-size: 13px;
+}
+
+.error {
+  color: #cf1322;
+  font-size: 13px;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.line {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--fn-text-primary);
+}
+
+.label {
+  color: var(--fn-text-secondary);
+  margin-right: 6px;
+}
+
+.sendRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.threadItem {
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 4px;
+  border-radius: 8px;
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.turnHead {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--fn-text-secondary);
+}
+
+.turnTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileLink {
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  padding: 2px 0;
+}
+
+.diff {
+  max-height: 60vh;
+  overflow: auto;
+  font-size: 12px;
+  background: var(--fn-bg-secondary, #f6f6f6);
+  padding: 12px;
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
+
+.pickRow {
+  display: flex;
+  gap: 8px;
+}
+
+.pickList {
+  max-height: 320px;
+  overflow: auto;
+  margin-top: 8px;
+  border: 1px solid var(--fn-border-primary);
+  border-radius: 8px;
+}
+
+.pickItem {
+  cursor: pointer;
+  gap: 6px;
+  justify-content: flex-start !important;
+}

@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Mindpool launcher (macOS / Linux).
+#
+#   mindpool install                 install the Mindpool extension into Octop's venv
+#   mindpool server [--port N]       company server  (data: ~/.octop-server, port 8090)
+#   mindpool work --server URL       work mode       (data: ~/.octop-work,   port 8089)
+#   mindpool work                    work mode, server URL remembered from the first run
+#   mindpool personal                personal mode   (data: ~/.octop,        port 8088)
+#
+# Each mode is a separate Octop instance with its own data folder, so work
+# projects, keys and history never mix with personal ones.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/../.." && pwd)
+OCTOP_VENV=${OCTOP_VENV:-$HOME/.octop/venv}
+OCTOP_BIN="$OCTOP_VENV/bin/octop"
+THEME_ID=mindpool-workbench
+
+die() { echo "mindpool: $*" >&2; exit 1; }
+
+need_octop() {
+  [ -x "$OCTOP_BIN" ] || die "没找到 Octop（$OCTOP_BIN）。先按上游 README 安装 Octop，或用 OCTOP_VENV 指向它的 venv。"
+}
+
+# Look for the built theme: next to this script (release bundle) or in the source tree.
+theme_src() {
+  for d in "$HERE/../theme/$THEME_ID" "$REPO/mindpool/theme/build/$THEME_ID"; do
+    [ -f "$d/theme.json" ] && { (cd "$d" && pwd); return; }
+  done
+}
+
+install_theme() {
+  local home=$1 src
+  src=$(theme_src || true)
+  if [ -z "$src" ]; then
+    echo "mindpool: 没找到构建好的主题，界面用上游默认主题。" >&2
+    echo default; return
+  fi
+  mkdir -p "$home/themes"
+  rm -rf "${home:?}/themes/$THEME_ID"
+  cp -R "$src" "$home/themes/$THEME_ID"
+  echo "$THEME_ID"
+}
+
+write_config() {
+  local home=$1 role=$2 url=${3:-}
+  mkdir -p "$home/mindpool"
+  python3 - "$home/mindpool/config.json" "$role" "$url" <<'PY'
+import json, sys
+path, role, url = sys.argv[1:4]
+try:
+    cfg = json.load(open(path, encoding="utf-8"))
+except (OSError, ValueError):
+    cfg = {}
+cfg["role"] = role
+if url:
+    cfg["server_url"] = url.rstrip("/")
+json.dump(cfg, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+PY
+}
+
+saved_url() {
+  python3 - "$1/mindpool/config.json" <<'PY' 2>/dev/null || true
+import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8")).get("server_url", ""))
+PY
+}
+
+run_instance() {
+  local home=$1 port=$2 role=$3 url=${4:-} theme
+  need_octop
+  mkdir -p "$home"
+  theme=$(install_theme "$home")
+  [ "$role" = personal ] || write_config "$home" "$role" "$url"
+  echo "数据目录：$home"
+  echo "打开：http://127.0.0.1:$port"
+  if [ "$role" = personal ]; then
+    OCTOP_HOME="$home" OCTOP_PORT="$port" OCTOP_THEME="$theme" MINDPOOL_ROLE= exec "$OCTOP_BIN" run
+  fi
+  OCTOP_HOME="$home" OCTOP_PORT="$port" OCTOP_THEME="$theme" MINDPOOL_ROLE="$role" exec "$OCTOP_BIN" run
+}
+
+cmd=${1:-}; shift || true
+port=""; server_url=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --port) port=${2:?}; shift 2 ;;
+    --server) server_url=${2:?}; shift 2 ;;
+    *) die "不认识的参数：$1" ;;
+  esac
+done
+
+case $cmd in
+  install)
+    need_octop
+    if command -v uv >/dev/null 2>&1; then
+      uv pip install --python "$OCTOP_VENV/bin/python" "$REPO/mindpool/ext"
+    else
+      "$OCTOP_VENV/bin/python" -m pip install "$REPO/mindpool/ext"
+    fi
+    echo "已装好 Mindpool 扩展。个人模式不受影响（没有角色时扩展不启用）。"
+    ;;
+  server)
+    run_instance "${MINDPOOL_SERVER_HOME:-$HOME/.octop-server}" "${port:-8090}" server
+    ;;
+  work)
+    home=${MINDPOOL_WORK_HOME:-$HOME/.octop-work}
+    [ -n "$server_url" ] || server_url=$(saved_url "$home")
+    [ -n "$server_url" ] || die "第一次进入工作模式要给公司服务器地址：mindpool work --server https://ai.example.com"
+    run_instance "$home" "${port:-8089}" work "$server_url"
+    ;;
+  personal)
+    run_instance "${OCTOP_HOME:-$HOME/.octop}" "${port:-8088}" personal
+    ;;
+  *)
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    [ -z "$cmd" ] || exit 2
+    ;;
+esac

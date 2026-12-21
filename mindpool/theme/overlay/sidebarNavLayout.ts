@@ -2,7 +2,7 @@
  * Overlay of dashboard/src/layouts/sidebarNavLayout.ts.
  *
  * The server only accepts upstream nav keys in the saved sidebar layout, so
- * the workbench entry stays out of the customizer and is always shown first.
+ * the Mindpool entries stay out of the customizer and are always shown first.
  */
 import {
   editorFromCatalog as upstreamEditorFromCatalog,
@@ -11,8 +11,9 @@ import {
   type SidebarNavLayout,
 } from "../../../dashboard/src/layouts/sidebarNavLayout.ts";
 import {
-  WORKBENCH_NAV_KEY,
-  withWorkbenchItem,
+  MINDPOOL_NAV_KEYS,
+  withMindpoolItems,
+  type NavItem,
   type NavSection,
 } from "./sidebarNav";
 
@@ -22,7 +23,7 @@ function withoutWorkbench(sections: NavSection[]): NavSection[] {
   return sections
     .map((section) => ({
       ...section,
-      items: section.items.filter((item) => item.key !== WORKBENCH_NAV_KEY),
+      items: section.items.filter((item) => !MINDPOOL_NAV_KEYS.has(item.key)),
     }))
     .filter((section) => section.items.length > 0);
 }
@@ -35,10 +36,10 @@ export function sectionsFromLayout(
     withoutWorkbench(sections),
     layout,
   );
-  const hasWorkbench = sections.some((s) =>
-    s.items.some((item) => item.key === WORKBENCH_NAV_KEY),
+  const ours: NavItem[] = sections.flatMap((s) =>
+    s.items.filter((item) => MINDPOOL_NAV_KEYS.has(item.key)),
   );
-  return hasWorkbench ? withWorkbenchItem(upstream) : upstream;
+  return ours.length ? withMindpoolItems(upstream, ours) : upstream;
 }
 
 export function editorFromCatalog(

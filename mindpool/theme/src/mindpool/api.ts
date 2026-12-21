@@ -1,0 +1,221 @@
+/** Typed wrappers for the Mindpool extension's HTTP API. */
+import { request } from "@/api/request";
+
+const json = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+// ── Work instance ───────────────────────────────────────────────────────────
+
+export type WorkStatus =
+  | "unconfigured"
+  | "not_enrolled"
+  | "pending"
+  | "enrolled"
+  | "offline"
+  | "locked"
+  | "upgrade_required";
+
+export interface ClientStatus {
+  role: "work";
+  server_url: string;
+  status: WorkStatus;
+  user: { id?: number; label?: string };
+  device: { device_id?: string; name?: string };
+  pending: {
+    user_code: string;
+    verification_url: string;
+    expires_at: number;
+  } | null;
+  policy: {
+    version: number;
+    models: string[];
+    default_model: string;
+    daily_token_quota: number;
+    record_level: string;
+    lock_model_settings: boolean;
+  } | null;
+  last_sync_at: number;
+  last_error: string;
+  events_sent: number;
+}
+
+export interface Overview {
+  scanned_at: number;
+  entries: { path: string; type: "dir" | "file" | "link"; size?: number; kind?: string; depth?: number }[];
+  file_count: number;
+  dir_count: number;
+  total_size: number;
+  kinds: Record<string, number>;
+  key_files: string[];
+  truncated: boolean;
+}
+
+export interface Project {
+  project_id: string;
+  name: string;
+  path: string;
+  agent_id: string;
+  alias: string;
+  created_at: number;
+  folder_exists: boolean;
+  agent_state: string;
+  overview?: Overview | null;
+  duplicate?: boolean;
+}
+
+export type FileOp = "added" | "modified" | "deleted";
+
+export interface Turn {
+  thread_id: string;
+  message_id: string;
+  at: number;
+  reverted: boolean;
+  title: string;
+  agent_id: string;
+  files: { path: string; rel: string; op: FileOp }[];
+}
+
+export interface ResultFile {
+  path: string;
+  name: string;
+  size: number;
+  mtime: number;
+  op: FileOp;
+  thread_id: string;
+  message_id: string;
+  thread_title: string;
+}
+
+export interface RewindResult {
+  safe: { path: string; op: FileOp }[];
+  changed_outside: { path: string; op: FileOp }[];
+  can_apply: boolean;
+  applied: string[];
+  message?: string;
+}
+
+const enc = encodeURIComponent;
+
+export const workApi = {
+  status: () => request<ClientStatus>("/mindpool/client/status"),
+  enroll: () => request<ClientStatus>("/mindpool/client/enroll", { method: "POST" }),
+  sync: () => request<ClientStatus>("/mindpool/client/sync", { method: "POST" }),
+  setServer: (server_url: string) =>
+    request<ClientStatus>("/mindpool/client/server", {
+      ...json({ server_url }),
+      method: "PUT",
+    }),
+  projects: () => request<Project[]>("/mindpool/projects"),
+  createProject: (path: string, name?: string) =>
+    request<Project>("/mindpool/projects", json({ path, name: name || undefined })),
+  project: (id: string, refresh = false) =>
+    request<Project>(`/mindpool/projects/${enc(id)}${refresh ? "?refresh=true" : ""}`),
+  removeProject: (id: string) =>
+    request<{ removed: boolean }>(`/mindpool/projects/${enc(id)}`, { method: "DELETE" }),
+  turns: (id: string) => request<Turn[]>(`/mindpool/projects/${enc(id)}/turns`),
+  results: (id: string) => request<ResultFile[]>(`/mindpool/projects/${enc(id)}/results`),
+  open: (id: string, path: string, reveal: boolean) =>
+    request<{ opened: boolean }>(`/mindpool/projects/${enc(id)}/open`, json({ path, reveal })),
+  rewind: (id: string, turn: Turn, apply: boolean, overwrite: string[] = []) =>
+    request<RewindResult>(
+      `/mindpool/projects/${enc(id)}/turns/${enc(turn.thread_id)}/${enc(turn.message_id)}/rewind`,
+      json({ apply, overwrite }),
+    ),
+  diff: (agentId: string, turn: Turn, hostPath: string) =>
+    request<{ path: string; diff: string }>(
+      `/agents/${enc(agentId)}/threads/${enc(turn.thread_id)}/messages/${enc(
+        turn.message_id,
+      )}/files/diff?path=${enc(hostPath)}`,
+    ),
+  dirs: (path: string) =>
+    request<{ path: string; entries: { path: string; name: string }[] }>(
+      `/filesystem/dirs?path=${enc(path)}`,
+    ),
+  roots: () => request<{ roots: string[] }>("/filesystem/roots"),
+};
+
+// ── Company server ──────────────────────────────────────────────────────────
+
+export interface EnrollLookup {
+  user_code: string;
+  status: "pending" | "approved" | "denied" | "expired" | "consumed";
+  device: { name?: string; os?: string; client_version?: string };
+  expires_at: number;
+  you: { id: number; label: string };
+}
+
+export interface Device {
+  device_id: string;
+  user_id: number;
+  user_label?: string;
+  name: string;
+  os: string;
+  client_version: string;
+  status: string;
+  created_at: number;
+  last_seen_at: number;
+  revoked_at: number;
+}
+
+export interface WorkPolicy {
+  models: { id: string; provider: string; model: string; name?: string | null }[];
+  default_model: string;
+  daily_token_quota: number;
+  record_level: "metadata" | "summary";
+  refresh_seconds: number;
+  min_client_version: string;
+  lock_model_settings: boolean;
+  approval_tools: string[];
+}
+
+export interface PolicyView {
+  version: number;
+  policy: WorkPolicy;
+  resolved_models: { id: string; provider: string; model: string; name?: string }[];
+  available_models: { provider: string; model: string; name?: string }[];
+}
+
+export interface UsageRow {
+  user_id: number;
+  user_label: string;
+  project_alias: string;
+  model: string;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  errors: number;
+}
+
+export interface SessionRow {
+  device_id: string;
+  user_id: number;
+  user_label: string;
+  session_id: string;
+  project_alias: string;
+  created_at: number;
+  expires_at: number;
+  calls: number;
+  total_tokens: number;
+}
+
+export const serverApi = {
+  lookup: (code: string) => request<EnrollLookup>(`/mindpool/enroll/lookup?code=${enc(code)}`),
+  decide: (user_code: string, approve: boolean) =>
+    request<{ status: string }>("/mindpool/enroll/decide", json({ user_code, approve })),
+  myDevices: () => request<Device[]>("/mindpool/me/devices"),
+  revokeMine: (id: string) =>
+    request<{ revoked: boolean }>(`/mindpool/me/devices/${enc(id)}/revoke`, { method: "POST" }),
+  devices: () => request<Device[]>("/mindpool/admin/devices"),
+  revoke: (id: string) =>
+    request<{ revoked: boolean }>(`/mindpool/admin/devices/${enc(id)}/revoke`, { method: "POST" }),
+  policy: () => request<PolicyView>("/mindpool/admin/policy"),
+  savePolicy: (p: WorkPolicy) =>
+    request<{ version: number }>("/mindpool/admin/policy", { ...json(p), method: "PUT" }),
+  usage: (days: number) =>
+    request<{ days: number; rows: UsageRow[] }>(`/mindpool/admin/usage?days=${days}`),
+  sessions: () => request<SessionRow[]>("/mindpool/admin/sessions"),
+};

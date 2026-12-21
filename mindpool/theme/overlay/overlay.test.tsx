@@ -54,3 +54,25 @@ describe("sidebar overlay", () => {
     expect(all).toContain("chat");
   });
 });
+
+describe("mindpool items by role", () => {
+  it("shows projects first on a work instance", async () => {
+    const { mindpoolNavItems, withMindpoolItems } = await import("./sidebarNav");
+    const sections = withMindpoolItems(buildNavSections(user), mindpoolNavItems("work", null));
+    expect(sections[0].items.map((i) => i.key).slice(0, 3)).toEqual([
+      "mindpool-projects",
+      "mindpool-home",
+      "mindpool-work",
+    ]);
+  });
+  it("shows enrollment admin only to server admins", async () => {
+    const { mindpoolNavItems } = await import("./sidebarNav");
+    expect(mindpoolNavItems("server", null).map((i) => i.key)).toEqual(["mindpool-home"]);
+    const admin = { role: "admin" } as never;
+    expect(mindpoolNavItems("server", admin).map((i) => i.key)).toContain("mindpool-admin");
+  });
+  it("selects the projects key for project pages", () => {
+    expect(resolveSelectedKey("/projects/abc")).toBe("mindpool-projects");
+    expect(resolveSelectedKey("/mindpool/enroll")).toBe("mindpool-admin");
+  });
+});

@@ -1,6 +1,7 @@
 /**
  * Overlay of dashboard/src/routes/index.tsx.
- * Adds the task workbench at /home and makes it the landing page.
+ * Adds the Mindpool pages and picks the landing page by role: folder
+ * projects on a work instance, the task workbench elsewhere.
  */
 import { lazy } from "react";
 import { Navigate } from "react-router-dom";
@@ -10,29 +11,57 @@ import {
   resolveSelectedKey as upstreamResolveSelectedKey,
   type RouteConfig,
 } from "../../../dashboard/src/routes/index.tsx";
+import { cachedRole, refreshRole } from "../src/mindpool/role";
 
 export * from "../../../dashboard/src/routes/index.tsx";
 
 export const WORKBENCH_HOME_PATH = "/home";
 export const WORKBENCH_NAV_KEY = "mindpool-home";
 
+/** Mindpool pages: path prefix → sidebar key. */
+export const MINDPOOL_PAGES: { path: string; key: string }[] = [
+  { path: "/projects", key: "mindpool-projects" },
+  { path: "/mindpool/work", key: "mindpool-work" },
+  { path: "/mindpool/admin", key: "mindpool-admin" },
+  { path: "/mindpool/enroll", key: "mindpool-admin" },
+  { path: WORKBENCH_HOME_PATH, key: WORKBENCH_NAV_KEY },
+];
+
 const TaskWorkbenchPage = lazy(() => import("../src/TaskWorkbench"));
+const ProjectsPage = lazy(() => import("../src/Projects"));
+const WorkModePage = lazy(() => import("../src/WorkMode"));
+const AdminPage = lazy(() => import("../src/ServerAdmin/AdminPage"));
+const EnrollPage = lazy(() => import("../src/ServerAdmin/EnrollPage"));
+
+refreshRole();
+
+export function landingPath(): string {
+  return cachedRole() === "work" ? "/projects" : WORKBENCH_HOME_PATH;
+}
 
 export const pathToKey: Record<string, string> = {
   ...upstreamPathToKey,
-  [WORKBENCH_HOME_PATH]: WORKBENCH_NAV_KEY,
+  ...Object.fromEntries(MINDPOOL_PAGES.map((p) => [p.path, p.key])),
 };
 
 export function resolveSelectedKey(pathname: string): string {
-  if (pathname === WORKBENCH_HOME_PATH) return WORKBENCH_NAV_KEY;
+  const hit = MINDPOOL_PAGES.find(
+    (p) => pathname === p.path || pathname.startsWith(`${p.path}/`),
+  );
+  if (hit) return hit.key;
   return upstreamResolveSelectedKey(pathname);
 }
 
 export const routeConfigs: RouteConfig[] = [
   { path: WORKBENCH_HOME_PATH, element: <TaskWorkbenchPage /> },
+  { path: "/projects", element: <ProjectsPage /> },
+  { path: "/projects/:projectId", element: <ProjectsPage /> },
+  { path: "/mindpool/work", element: <WorkModePage /> },
+  { path: "/mindpool/admin", element: <AdminPage /> },
+  { path: "/mindpool/enroll", element: <EnrollPage /> },
   ...upstreamRouteConfigs.map((rc) =>
     rc.path === "/"
-      ? { ...rc, element: <Navigate to={WORKBENCH_HOME_PATH} replace /> }
+      ? { ...rc, element: <Navigate to={landingPath()} replace /> }
       : rc,
   ),
 ];

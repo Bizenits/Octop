@@ -29,7 +29,9 @@ export default function StatusBar({ status }: { status: ClientStatus | null }) {
         {s === "enrolled" && who
           ? t("mindpool.work.connectedAs", { user: who })
           : s === "pending" && status.pending
-            ? t("mindpool.work.pendingHint", { code: status.pending.user_code })
+            ? status.pending.sso
+              ? t("mindpool.work.hint.not_enrolled")
+              : t("mindpool.work.pendingHint", { code: status.pending.user_code })
             : status.last_error || t(`mindpool.work.hint.${s}`)}
       </span>
       {s !== "enrolled" ? (

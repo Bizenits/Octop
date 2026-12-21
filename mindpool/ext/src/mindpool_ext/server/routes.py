@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import time
 from typing import Any
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from octop.api.deps import current_user, require_admin
 from octop.infra.errors import ErrorCode, OctopError
@@ -46,6 +47,32 @@ class EnrollStartBody(BaseModel):
     os: str = Field(default="", max_length=60)
     client_version: str = Field(default="", max_length=40)
     instance_id: str = Field(default="", max_length=80)
+    redirect_uri: str = Field(
+        default="",
+        max_length=300,
+        description=(
+            "Optional loopback address on the asking computer "
+            "(http://127.0.0.1:<port>/...). Approval sends the browser there."
+        ),
+    )
+
+    @field_validator("redirect_uri")
+    @classmethod
+    def _loopback_only(cls, v: str) -> str:
+        if not v:
+            return v
+        parts = urlsplit(v)
+        if (
+            parts.scheme != "http"
+            or parts.hostname not in ("127.0.0.1", "localhost", "::1")
+            or not parts.port
+            or parts.username
+            or parts.password
+            or parts.query
+            or parts.fragment
+        ):
+            raise ValueError("redirect_uri must be http://127.0.0.1:<port>/path")
+        return v
 
 
 @router.post("/enroll/start", summary="Start device enrollment (device code flow)")
@@ -56,11 +83,15 @@ async def enroll_start(body: EnrollStartBody, request: Request) -> dict[str, Any
     if len(recent) >= _START_MAX:
         raise HTTPException(status_code=429, detail="too many enrollment requests")
     _starts[host] = [*recent, t]
-    device_code, user_code, expires_at = _rt(request).store.start_enrollment(body.model_dump())
+    info = body.model_dump(exclude={"redirect_uri"})
+    device_code, user_code, expires_at = _rt(request).store.start_enrollment(
+        info, body.redirect_uri
+    )
+    path = f"/mindpool/enroll?code={user_code}"
     return {
         "device_code": device_code,
         "user_code": user_code,
-        "verification_path": f"/mindpool/enroll?code={user_code}",
+        "verification_path": path + ("&sso=1" if body.redirect_uri else ""),
         "expires_at": expires_at,
         "expires_in": ENROLL_TTL_SECONDS,
         "interval": POLL_INTERVAL_SECONDS,
@@ -69,12 +100,13 @@ async def enroll_start(body: EnrollStartBody, request: Request) -> dict[str, Any
 
 class EnrollPollBody(BaseModel):
     device_code: str = Field(min_length=16, max_length=200)
+    confirm: str = Field(default="", max_length=200)
 
 
 @router.post("/enroll/poll", summary="Poll an enrollment; returns the device token once approved")
 async def enroll_poll(body: EnrollPollBody, request: Request) -> dict[str, Any]:
     rt = _rt(request)
-    status, device, token = rt.store.poll_enrollment(body.device_code)
+    status, device, token = rt.store.poll_enrollment(body.device_code, body.confirm)
     if device is None or token is None:
         return {"status": status}
     return {
@@ -103,6 +135,7 @@ async def enroll_lookup(
         "status": status,
         "device": row["device"],
         "expires_at": row["expires_at"],
+        "sso": bool(row.get("redirect_uri")),
         "you": {"id": user.id, "label": user.label},
     }
 
@@ -116,10 +149,16 @@ class EnrollDecisionBody(BaseModel):
 async def enroll_decide(
     body: EnrollDecisionBody, request: Request, user: Any = Depends(current_user)
 ) -> dict[str, str]:
-    status = _rt(request).store.decide_enrollment(body.user_code, user.id, body.approve)
+    store = _rt(request).store
+    status, confirm = store.decide_enrollment(body.user_code, user.id, body.approve)
     if status == "not_found":
         raise OctopError(ErrorCode.NOT_FOUND, "code not found", status=404)
-    return {"status": status}
+    out = {"status": status}
+    if confirm:
+        row = store.get_enrollment_by_user_code(body.user_code) or {}
+        query = urlencode({"code": row.get("user_code", ""), "confirm": confirm})
+        out["redirect"] = f"{row.get('redirect_uri', '')}?{query}"
+    return out
 
 
 # ── Device sync (device token) ───────────────────────────────────────────────

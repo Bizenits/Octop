@@ -46,3 +46,16 @@ export function refreshRole(fetcher: typeof fetch = fetch): void {
       if (role !== before) window.location.reload();
     });
 }
+
+/** Ask the server now (pages outside the main layout, e.g. setup, need it before rendering). */
+export async function fetchRole(fetcher: typeof fetch = fetch): Promise<MindpoolRole> {
+  try {
+    const r = await fetcher(getApiUrl("/mindpool/info"));
+    const role = parseRole(r.ok ? await r.json() : null);
+    if (role) window.localStorage.setItem(KEY, role);
+    else window.localStorage.removeItem(KEY);
+    return role;
+  } catch {
+    return cachedRole();
+  }
+}

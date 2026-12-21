@@ -23,6 +23,7 @@ export default function WorkModePage() {
   const { status, reload } = useWorkStatus();
   const [server, setServer] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editServer, setEditServer] = useState(false);
 
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -38,12 +39,23 @@ export default function WorkModePage() {
 
   const s = status?.status;
   const pending = status?.pending;
+  const needsSignIn = s === "not_enrolled" || s === "locked" || s === "upgrade_required";
+  // An address set by the installer (MINDPOOL_SERVER_URL) cannot be changed here.
+  const serverEditable = !status?.server_locked;
+  // The client also starts a sign-in by itself at launch; only show "waiting"
+  // once the employee has clicked the button here.
+  const [started, setStarted] = useState(false);
+  const signIn = () => {
+    setStarted(true);
+    return workApi.enroll({ sso: true, open_browser: true });
+  };
+  const waiting = s === "pending" && !!pending?.sso && started;
   return (
     <PageShell title={t("mindpool.work.title")} subtitle={t("mindpool.work.subtitle")}>
       <StatusBar status={status} />
       <div style={{ height: 16 }} />
 
-      {s === "unconfigured" || !status?.server_url ? (
+      {s === "unconfigured" || !status?.server_url || editServer ? (
         <div className={styles.card}>
           <h3 className={styles.title}>{t("mindpool.work.serverTitle")}</h3>
           <p className={styles.muted}>{t("mindpool.work.serverHint")}</p>
@@ -58,7 +70,12 @@ export default function WorkModePage() {
               type="primary"
               loading={busy}
               disabled={!server.trim()}
-              onClick={() => run(() => workApi.setServer(server.trim()))}
+              onClick={() =>
+                run(async () => {
+                  await workApi.setServer(server.trim());
+                  setEditServer(false);
+                })
+              }
             >
               {t("mindpool.work.connect")}
             </Button>
@@ -66,15 +83,58 @@ export default function WorkModePage() {
         </div>
       ) : null}
 
-      {s === "pending" && pending ? (
+      {status?.server_url && !editServer && (needsSignIn || (s === "pending" && pending?.sso)) ? (
+        <div className={styles.card} data-testid="mindpool-sso">
+          <h3 className={styles.title}>
+            {needsSignIn && s !== "not_enrolled" ? t(`mindpool.work.status.${s}`) : t("mindpool.work.ssoTitle")}
+          </h3>
+          {needsSignIn && status?.last_error ? (
+            <p className={styles.muted}>{status.last_error}</p>
+          ) : null}
+          <p className={styles.muted}>{t("mindpool.work.ssoHint")}</p>
+          {waiting && pending ? (
+            <>
+              <p className={styles.title} style={{ fontWeight: 500 }}>
+                {t("mindpool.work.ssoWaiting")}
+              </p>
+              <div className={styles.row}>
+                <Button href={pending.verification_url} target="_blank">
+                  {t("mindpool.work.ssoNoBrowser")}
+                </Button>
+                <Button type="link" loading={busy} onClick={() => run(() => signIn())}>
+                  {t("mindpool.work.ssoRetry")}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <Button type="primary" size="large" loading={busy} onClick={() => run(() => signIn())}>
+              {t("mindpool.work.ssoButton")}
+            </Button>
+          )}
+          <div className={styles.row} style={{ marginTop: 16 }}>
+            <Button
+              type="link"
+              size="small"
+              style={{ paddingLeft: 0 }}
+              onClick={() => run(() => workApi.enroll({ sso: false }))}
+            >
+              {t("mindpool.work.otherDevice")}
+            </Button>
+            {serverEditable ? (
+              <Button type="link" size="small" onClick={() => setEditServer(true)}>
+                {t("mindpool.work.changeServer")}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {s === "pending" && pending && !pending.sso ? (
         <div className={styles.card}>
           <h3 className={styles.title}>{t("mindpool.work.enrollTitle")}</h3>
-          <p className={styles.muted}>{t("mindpool.work.enrollSteps")}</p>
+          <p className={styles.muted}>{t("mindpool.work.otherDeviceHint")}</p>
           <div className={styles.code}>{pending.user_code}</div>
           <div className={styles.row}>
-            <Button type="primary" href={pending.verification_url} target="_blank">
-              {t("mindpool.work.openApprove")}
-            </Button>
             <Typography.Text type="secondary" copyable={{ text: pending.verification_url }}>
               {pending.verification_url}
             </Typography.Text>
@@ -84,15 +144,8 @@ export default function WorkModePage() {
               time: dayjs.unix(pending.expires_at).format("HH:mm"),
             })}
           </p>
-        </div>
-      ) : null}
-
-      {s === "not_enrolled" || s === "locked" || s === "upgrade_required" ? (
-        <div className={styles.card}>
-          <h3 className={styles.title}>{t(`mindpool.work.status.${s}`)}</h3>
-          <p className={styles.muted}>{status?.last_error || t(`mindpool.work.hint.${s}`)}</p>
-          <Button type="primary" loading={busy} onClick={() => run(() => workApi.enroll())}>
-            {t("mindpool.work.getCode")}
+          <Button type="link" style={{ paddingLeft: 0 }} loading={busy} onClick={() => run(() => signIn())}>
+            {t("mindpool.work.useSso")}
           </Button>
         </div>
       ) : null}

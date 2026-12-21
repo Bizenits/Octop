@@ -1,6 +1,69 @@
 # Mindpool：基于 Octop 的本地 AI 工作台
 
-基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b12 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。分批计划见 [ROADMAP.md](ROADMAP.md)。
+基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b12 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。分批计划见 [ROADMAP.md](ROADMAP.md)。员工用的话从“第二批”看起：服务端部署好，电脑上装客户端即可。
+
+## 第二批：装客户端、用公司账号登录、一键切换模式
+
+服务端装好后，员工在自己电脑上装 **Mindpool 桌面客户端**。打开时直接进工作模式，点“用公司账号登录”，在浏览器里用公司账号（钉钉、飞书、企业微信或公司统一账号 OIDC，以服务端开通的为准）登录、点“允许”，浏览器自动跳回客户端，就连上了公司。个人模式和工作模式在侧边栏“切换模式”里一键切换。
+
+- **桌面客户端：** 就是上游 Octop 的 Electron 桌面程序，自带 Python 运行时，员工不用装任何东西。Mindpool 只换了启动入口（`mindpool/desktop/main/entry.ts`）、程序名和附带的主题与扩展，上游 `desktop/` 下的文件一个没改。
+- **单点登录入网：** 客户端向服务端要一个入网请求，并附上本机的回环地址（`http://127.0.0.1:<端口>/…`）。员工在浏览器里登录、点“允许”后，服务端把浏览器送回这个本机地址，带一个一次性确认值；客户端拿着它才换得到设备令牌。所以登录必须是在这台电脑的浏览器里完成的，链接被转发给别人也没用。用手机或别的电脑批准的老办法（入网码）还在，作为后备。
+- **登录后回到原页面：** 上游登录完总是跳到对话页。主题加了一层，把“批准电脑入网”页记在本标签页里，登录（含单点登录跳转）回来后自动回到这一页。
+- **工作模式免向导：** 桌面客户端第一次进工作模式时，自动完成上游初始化向导（默认本地数据库、桌面内置的 local 账号、不配模型——模型由公司下发），也不弹上游的新手导览。个人模式仍走上游原来的向导，自己配模型。
+- **一键切换：** 两种模式是两个互不相通的 Octop 实例：个人用 `~/.octop`，工作用 `~/.octop-work`，浏览器存储也分开。切换时客户端自己重启进另一个模式（几秒），下次打开停在上次的模式。
+- **IT 预置服务器地址：** 打安装包时可以把公司服务器地址写进去（见下面“打安装包”），员工就不用填，也改不了。
+- **停用：** 管理员在服务端停用某台电脑后，客户端下一次同步就锁住工作模式，要重新登录入网；个人模式不受影响。
+
+### 部署服务端
+
+```bash
+bash mindpool/theme/scripts/build.sh
+docker compose -f mindpool/deploy/docker-compose.yml up -d --build
+```
+
+镜像以上游 Octop 镜像为底，加上 Mindpool 扩展（服务端角色）和主题，数据在 `mindpool/deploy/data`。打开 `http://<服务器>:8088` 建管理员，然后：
+
+1. 侧边栏**单点登录**页里开通公司单点登录（OIDC、钉钉、飞书、企业微信任选）。第一次用公司账号登录的员工会自动建账号。
+2. **模型配置**里配一个 OpenAI 协议的模型。
+3. 生产环境放在 HTTPS 后面，把对外地址告诉员工或写进安装包。
+
+不用 Docker 的话，仍可用第一批的 `mindpool/bin/mindpool server`。
+
+### 打安装包
+
+在 GitHub 的 Actions 页运行 **Mindpool Desktop Package**（`.github/workflows/mindpool-desktop.yml`）：选平台（默认 macOS Apple 芯片 + Windows），可填公司服务器地址。跑完在这次运行的 Artifacts 里下载：macOS 是 `.dmg`，Windows 是 `.exe`，Linux 是 `.deb`。安装包没有签名，macOS 第一次打开要在“系统设置 → 隐私与安全性”里点“仍要打开”，Windows 会提示“未知发布者”。
+
+本地开发时可以直接跑客户端（macOS / Linux）：
+
+```bash
+bash desktop/src/scripts/make-dev-runtime.sh            # 用仓库的 .venv 当运行时
+bash mindpool/theme/scripts/build.sh
+cd desktop/src && pnpm install
+OCTOP_PORTABLE_DIR=$PWD/.dev-runtime \
+OCTOP_DASHBOARD_DIR=$PWD/../../mindpool/theme/build/mindpool-workbench/dist \
+MINDPOOL_THEME_DIR=$PWD/../../mindpool/theme/build/mindpool-workbench \
+  pnpm exec electron-vite build --config ../../mindpool/desktop/electron.vite.config.ts && \
+OCTOP_PORTABLE_DIR=$PWD/.dev-runtime \
+OCTOP_DASHBOARD_DIR=$PWD/../../mindpool/theme/build/mindpool-workbench/dist \
+MINDPOOL_THEME_DIR=$PWD/../../mindpool/theme/build/mindpool-workbench \
+  ./node_modules/electron/dist/electron .
+```
+
+### 第二批验证
+
+- `python mindpool/ext/tests/e2e/sso_flow.py`（配 `up.sh` 和模拟身份服务 `fake_oidc.py`）：单点登录入网 10 项，含伪造确认值被拒、跳转不能重放。第一批的 18 项也重跑通过。
+- 在模拟显示器里真跑打好的 Linux 客户端：自动跳过向导 → 用公司账号登录 → 浏览器里允许 → 客户端显示已连接；个人 ⇄ 工作来回切换；管理员停用后客户端立刻锁住。
+- 主题 35 个单元测试，客户端模式逻辑 5 个测试。
+- macOS、Windows 安装包只写好了自动构建流程，这里没法实际打包和安装，第一次请在 Actions 里跑一遍。
+
+### 第二批的默认决定和限制
+
+- 切换模式是重启客户端，要等几秒；两个模式不能同时开着。
+- 客户端没有签名，系统会提示来源未知。
+- 浏览器里跳回本机地址时，个别公司浏览器策略可能拦截访问 `127.0.0.1`；那时用“在手机或别的电脑上批准”的入网码方式。
+- 上游设备凭据在没有系统钥匙串的 Linux 上只存在内存里；macOS、Windows 不受影响。
+
+---
 
 ## 第一批：在自己的文件夹里干活（工作模式）
 
@@ -72,7 +135,7 @@
 
 ### 已知限制
 
-- 还没有桌面安装包，也没在 Windows 上测过；两个模式各开一个浏览器标签页用（桌面外壳在第二批）。
+- 用启动脚本时，两个模式各开一个浏览器标签页（第二批的桌面客户端里可以一键切换）。
 - 浏览器里不能直接弹系统的选文件夹对话框，项目页用的是本机目录浏览器；"打开 / 在文件夹中显示"只在本机访问（127.0.0.1）时可用。
 - 离线时本轮出错的提示还是上游的通用文案（"模型服务暂时不可用"），状态栏会显示离线。
 - 知识库、交互记录看板、数字分身、画像在后面几批。

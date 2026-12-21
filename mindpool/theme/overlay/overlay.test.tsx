@@ -71,6 +71,13 @@ describe("mindpool items by role", () => {
     const admin = { role: "admin" } as never;
     expect(mindpoolNavItems("server", admin).map((i) => i.key)).toContain("mindpool-admin");
   });
+  it("offers the mode switch only in the desktop client", async () => {
+    const { mindpoolNavItems } = await import("./sidebarNav");
+    expect(mindpoolNavItems(null, null, false).map((i) => i.key)).toEqual(["mindpool-home"]);
+    expect(mindpoolNavItems(null, null, true).map((i) => i.key)).toContain("mindpool-mode");
+    expect(mindpoolNavItems("work", null, true).map((i) => i.key)).toContain("mindpool-mode");
+    expect(mindpoolNavItems("server", null, true).map((i) => i.key)).not.toContain("mindpool-mode");
+  });
   it("selects the projects key for project pages", () => {
     expect(resolveSelectedKey("/projects/abc")).toBe("mindpool-projects");
     expect(resolveSelectedKey("/mindpool/enroll")).toBe("mindpool-admin");

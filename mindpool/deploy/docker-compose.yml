@@ -1,0 +1,28 @@
+# Mindpool company server.
+#
+#   bash mindpool/theme/scripts/build.sh
+#   docker compose -f mindpool/deploy/docker-compose.yml up -d --build
+#
+# Then open http://<server>:8088, sign in as admin, set up company sign-in
+# (Settings → Login: OIDC, DingTalk, Feishu or WeCom) and a model, and give
+# employees the desktop installer. Put the server behind HTTPS in production.
+services:
+  mindpool:
+    build:
+      context: ../..
+      dockerfile: mindpool/deploy/Dockerfile
+    image: mindpool-server:latest
+    container_name: mindpool-server
+    restart: unless-stopped
+    ports:
+      - "${OCTOP_PORT:-8088}:${OCTOP_PORT:-8088}"
+    volumes:
+      - ${MINDPOOL_DATA:-./data}:/data/.octop
+    environment:
+      - HOME=/data
+      - OCTOP_BIND_HOST=0.0.0.0
+      - OCTOP_PORT=${OCTOP_PORT:-8088}
+      - OCTOP_DEFAULT_PASSWORD=${OCTOP_DEFAULT_PASSWORD:-}
+      - OCTOP_ADMIN_USERNAME=${OCTOP_ADMIN_USERNAME:-admin}
+      - OCTOP_DATABASE_URL=${OCTOP_DATABASE_URL:-}
+      - OCTOP_DATABASE_DRIVER=${OCTOP_DATABASE_DRIVER:-}

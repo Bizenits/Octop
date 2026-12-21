@@ -8,7 +8,7 @@
 import i18n from "i18next";
 
 const zh = {
-  nav: { home: "任务工作台", projects: "项目", work: "工作模式", admin: "入网管理" },
+  nav: { home: "任务工作台", projects: "项目", work: "工作模式", admin: "入网管理", mode: "切换模式" },
   work: {
     title: "工作模式",
     subtitle: "这台电脑和公司服务器的连接、入网和公司策略。",
@@ -23,7 +23,7 @@ const zh = {
     },
     hint: {
       unconfigured: "先填写公司服务器地址。",
-      not_enrolled: "获取入网码，在浏览器里登录公司服务器批准。",
+      not_enrolled: "用公司账号登录后，就能用公司的模型在你的文件夹里干活。",
       pending: "在浏览器里登录公司服务器，输入入网码批准。",
       enrolled: "",
       offline: "连不上公司服务器：可以看历史、读文件、撤销，新的 AI 回合会被拒绝。",
@@ -42,6 +42,16 @@ const zh = {
     openApprove: "打开批准页面",
     expiresAt: "入网码 {{time}} 前有效。",
     getCode: "获取入网码",
+    ssoTitle: "用公司账号登录",
+    ssoHint: "会在浏览器里打开公司的登录页（钉钉、飞书、企业微信或公司统一账号，以公司开通的为准）。登录后点“允许”，这里会自动连上。",
+    ssoButton: "用公司账号登录",
+    ssoWaiting: "正在等你在浏览器里完成登录…",
+    ssoNoBrowser: "浏览器没有打开？点这里打开登录页",
+    ssoRetry: "重新登录",
+    otherDevice: "在手机或别的电脑上批准",
+    otherDeviceHint: "在别的设备上登录公司服务器，打开“批准电脑入网”页，输入下面的入网码。",
+    useSso: "改用这台电脑的浏览器登录",
+    changeServer: "换一个服务器地址",
     policyTitle: "公司下发的策略",
     server: "服务器",
     account: "账号",
@@ -127,6 +137,29 @@ const zh = {
     deny: "拒绝",
     done: { approved: "已批准，这台电脑正在完成入网", denied: "已拒绝这次入网", expired: "入网码已过期" },
     backToComputer: "回到那台电脑上，几秒内会显示已连接。",
+    ssoTitle: "允许这台电脑进入工作模式？",
+    ssoConfirm: "你正在这台电脑上把 Mindpool 客户端连到公司。允许后，它会以 {{user}} 的身份使用公司的模型和策略。",
+    allow: "允许",
+    backHome: "正在回到 Mindpool 客户端…",
+    backHomeHint: "如果没有自动跳转，回到 Mindpool 客户端看看是否已连接。",
+  },
+  setup: {
+    preparing: "正在准备工作模式…",
+    failed: "工作模式没能自动准备好",
+    manual: "手动设置",
+  },
+  mode: {
+    nav: "切换模式",
+    title: "个人模式和工作模式",
+    subtitle: "两个模式的数据、模型和对话完全分开。切换时客户端会重启到另一个模式，要等几秒。",
+    personal: "个人模式",
+    personalHint: "用你自己配置的模型，数据只在这台电脑上。",
+    work: "工作模式",
+    workHint: "连公司服务器，用公司的模型和策略，在你选的文件夹里干活。",
+    current: "当前",
+    switchTo: "切换到{{mode}}",
+    switching: "正在切换，客户端马上重启…",
+    desktopOnly: "一键切换只在 Mindpool 桌面客户端里可用。在浏览器里用的话，两个模式是两个地址，分别打开即可。",
   },
   admin: {
     nav: "入网管理",
@@ -221,7 +254,7 @@ const zh = {
 };
 
 const en: typeof zh = {
-  nav: { home: "Task workbench", projects: "Projects", work: "Work mode", admin: "Enrollment" },
+  nav: { home: "Task workbench", projects: "Projects", work: "Work mode", admin: "Enrollment", mode: "Switch mode" },
   work: {
     title: "Work mode",
     subtitle: "This computer's connection to the company server, enrollment and company policy.",
@@ -236,7 +269,7 @@ const en: typeof zh = {
     },
     hint: {
       unconfigured: "Enter the company server address first.",
-      not_enrolled: "Get an enrollment code and approve it on the company server.",
+      not_enrolled: "Sign in with your company account to use company models in your folders.",
       pending: "Sign in to the company server in your browser and approve the code.",
       enrolled: "",
       offline: "The company server is unreachable: history, files and undo work; new AI turns are refused.",
@@ -254,7 +287,17 @@ const en: typeof zh = {
     enrollSteps: "Open the company server, sign in with your work account, check the code matches, and approve. This page updates by itself.",
     openApprove: "Open the approval page",
     expiresAt: "The code is valid until {{time}}.",
-    getCode: "Get an enrollment code",
+    getCode: "Get a code",
+    ssoTitle: "Sign in with your company account",
+    ssoHint: "Opens your company's sign-in page in the browser (DingTalk, Feishu, WeCom or company SSO, whichever your company set up). Sign in and click Allow; this page then connects by itself.",
+    ssoButton: "Sign in with company account",
+    ssoWaiting: "Waiting for you to finish signing in in the browser…",
+    ssoNoBrowser: "Browser didn't open? Open the sign-in page",
+    ssoRetry: "Sign in again",
+    otherDevice: "Approve on a phone or another computer",
+    otherDeviceHint: "Sign in to the company server on another device, open “Approve a computer” and enter this code.",
+    useSso: "Sign in with this computer's browser instead",
+    changeServer: "Use a different server",
     policyTitle: "Company policy",
     server: "Server",
     account: "Account",
@@ -340,6 +383,29 @@ const en: typeof zh = {
     deny: "Deny",
     done: { approved: "Approved; the computer is finishing enrollment", denied: "Enrollment denied", expired: "The code expired" },
     backToComputer: "Go back to that computer; it shows Connected within seconds.",
+    ssoTitle: "Allow this computer into work mode?",
+    ssoConfirm: "You are connecting the Mindpool client on this computer to your company. Once allowed it uses the company's models and policy as {{user}}.",
+    allow: "Allow",
+    backHome: "Returning to the Mindpool client…",
+    backHomeHint: "If nothing happens, go back to the Mindpool client and check that it is connected.",
+  },
+  setup: {
+    preparing: "Getting work mode ready…",
+    failed: "Work mode could not set itself up",
+    manual: "Set up manually",
+  },
+  mode: {
+    nav: "Switch mode",
+    title: "Personal and work mode",
+    subtitle: "The two modes keep data, models and chats apart. Switching restarts the client into the other mode, which takes a few seconds.",
+    personal: "Personal mode",
+    personalHint: "Your own models; data stays on this computer.",
+    work: "Work mode",
+    workHint: "Connects to the company server and uses its models and policy inside folders you pick.",
+    current: "Current",
+    switchTo: "Switch to {{mode}}",
+    switching: "Switching; the client restarts now…",
+    desktopOnly: "One-click switching works in the Mindpool desktop client. In a browser the two modes are two addresses; open each one.",
   },
   admin: {
     nav: "Enrollment",
@@ -436,7 +502,7 @@ function mergeInto(lng: string): void {
   const locale = lng.toLowerCase().startsWith("zh") ? "zh" : "en";
   if (lng !== locale) return;
   if (!i18n.hasResourceBundle(locale, "translation")) return;
-  if (i18n.exists("mindpool.nav.home", { lng: locale })) return;
+  if (i18n.getResource(locale, "translation", "mindpool.nav.home")) return;
   i18n.addResourceBundle(
     locale,
     "translation",

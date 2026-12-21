@@ -1,0 +1,238 @@
+name: Mindpool Desktop Package
+
+# Builds the Mindpool desktop client (macOS, Windows, Linux) from the upstream
+# Octop desktop shell plus mindpool/: the Mindpool extension goes into the
+# bundled Python runtime, the Mindpool theme is shipped next to the app, and
+# the shell starts through mindpool/desktop/main/entry.ts (personal / work
+# mode). Upstream files are not changed; this mirrors octop-desktop.yml.
+#
+# Run it from the Actions tab (Run workflow). Optional: the company server
+# address, baked into the installer so employees never type it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Comma-separated: darwin-arm64,darwin-amd64,windows-amd64,linux-amd64 (or 'all')"
+        required: true
+        default: "darwin-arm64,windows-amd64"
+        type: string
+      server_url:
+        description: "Company server address baked into the installer (optional), e.g. https://ai.example.com"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mindpool-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PBS_BASE_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20251209
+  PBS_TAG: "20251209"
+  PBS_PY: "3.12.12"
+
+jobs:
+  frontend:
+    name: Build dashboard and Mindpool theme
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Build frontend → src/octop/dashboard
+        run: make build-frontend
+      - name: Build the Mindpool theme (type check, tests, build)
+        run: bash mindpool/theme/scripts/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dashboard-dist
+          path: src/octop/dashboard/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mindpool-theme
+          path: mindpool/theme/build/mindpool-workbench/
+          if-no-files-found: error
+          retention-days: 7
+
+  select-platforms:
+    name: Select platforms
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.set.outputs.matrix }}
+    steps:
+      - id: set
+        env:
+          PLATFORMS: ${{ github.event.inputs.platforms || 'all' }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import json, os
+          all_plats = [
+              {"plat": "linux-amd64", "arch": "amd64", "os": "ubuntu-24.04"},
+              {"plat": "darwin-arm64", "arch": "arm64", "os": "macos-15"},
+              {"plat": "darwin-amd64", "arch": "amd64", "os": "macos-15-intel"},
+              {"plat": "windows-amd64", "arch": "amd64", "os": "windows-latest"},
+          ]
+          sel = os.environ["PLATFORMS"].lower().replace(" ", "")
+          known = {row["plat"] for row in all_plats}
+          wanted = known if sel == "all" else {p for p in sel.split(",") if p}
+          unknown = wanted - known
+          if unknown:
+              raise SystemExit(f"unknown platform(s): {', '.join(sorted(unknown))}")
+          matrix = json.dumps({"include": [r for r in all_plats if r["plat"] in wanted]}, separators=(",", ":"))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"matrix={matrix}\n")
+          print(matrix)
+          PY
+
+  package:
+    name: "${{ matrix.plat }}"
+    needs: [frontend, select-platforms]
+    runs-on: ${{ matrix.os }}
+    env:
+      GREEN_HOST_PLAT: ${{ matrix.plat }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select-platforms.outputs.matrix) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Read package version
+        run: |
+          set -euo pipefail
+          VER=$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' pyproject.toml | head -1)
+          echo "OCTOP_VERSION=${VER}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dashboard-dist
+          path: src/octop/dashboard
+      - uses: actions/download-artifact@v8
+        with:
+          name: mindpool-theme
+          path: mindpool/theme/build/mindpool-workbench
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Cache python-build-standalone downloads
+        continue-on-error: true
+        uses: actions/cache@v5
+        with:
+          path: green/.cache
+          key: pbs-${{ env.PBS_TAG }}-${{ env.PBS_PY }}-${{ matrix.plat }}
+
+      - name: Bootstrap portable CPython
+        run: bash desktop/portable/bootstrap-runtime.sh "${{ matrix.plat }}"
+
+      - name: Assemble green runtime
+        run: bash desktop/portable/package.sh "${{ matrix.plat }}"
+
+      - name: Add the Mindpool extension to the runtime
+        run: |
+          set -euo pipefail
+          plat="${{ matrix.plat }}"
+          rel=desktop/portable/release
+          tree="$rel/Octop-${plat}"
+          uv pip install --no-deps --target "$tree/packages" ./mindpool/ext
+          # Rebuild the zip from the tree so Windows (which ships the zip) gets it too.
+          zip_name="Octop-portable-${plat}-${OCTOP_VERSION}.zip"
+          rm -f "$rel/$zip_name"
+          if [[ "${{ matrix.plat }}" == windows-* ]]; then host_py=python; else host_py=python3; fi
+          (cd "$rel" && "$host_py" -c 'import shutil, sys; shutil.make_archive(sys.argv[1][:-4], "zip", ".", sys.argv[2])' "$zip_name" "Octop-${plat}")
+          # Every runner in the matrix is native, so the bundled Python can run here.
+          if [[ -x "$tree/runtime/bin/python3" ]]; then py="$tree/runtime/bin/python3"; else py="$tree/runtime/python.exe"; fi
+          PYTHONNOUSERSITE=1 PYTHONPATH="$tree/packages" "$py" -c "import importlib.metadata as m; eps=[e.name for e in m.entry_points(group='octop.extensions')]; print(eps); assert 'mindpool' in eps"
+
+      - name: Stage Electron runtime
+        run: |
+          set -euo pipefail
+          plat="${{ matrix.plat }}"
+          zip="desktop/portable/release/Octop-portable-${plat}-${OCTOP_VERSION}.zip"
+          rm -rf desktop/src/resources/portable
+          mkdir -p desktop/src/resources/portable
+          if [[ "$plat" == windows-* ]]; then
+            cp "$zip" desktop/src/resources/portable/
+          else
+            shopt -s dotglob
+            cp -a "desktop/portable/release/Octop-${plat}"/. desktop/src/resources/portable/
+            shopt -u dotglob
+          fi
+          if [[ "$plat" == windows-* ]]; then py=python; else py=python3; fi
+          "$py" - "$zip" "$OCTOP_VERSION" <<'PY'
+          import hashlib, json, pathlib, sys
+          path = pathlib.Path(sys.argv[1])
+          manifest = {"version": sys.argv[2], "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+          pathlib.Path("desktop/src/resources/portable/portable-version.json").write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+          PY
+
+      - name: Company server preset
+        if: github.event.inputs.server_url != ''
+        env:
+          SERVER_URL: ${{ github.event.inputs.server_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p mindpool/desktop/build
+          if [[ "${{ matrix.plat }}" == windows-* ]]; then host_py=python; else host_py=python3; fi
+          "$host_py" -c 'import json, os; json.dump({"server_url": os.environ["SERVER_URL"], "default_mode": "work"}, open("mindpool/desktop/build/mindpool.json", "w"))'
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 12.15.0
+          run_install: false
+
+      - name: Install shell dependencies
+        working-directory: desktop/src
+        run: |
+          pnpm install --frozen-lockfile
+          node --experimental-strip-types --test ../../mindpool/desktop/main/mode.test.ts
+
+      - name: Build installers
+        working-directory: desktop/src
+        env:
+          OCTOP_PLATFORM: ${{ matrix.plat }}
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
+          WIN_CSC_LINK: ""
+          WIN_CSC_KEY_PASSWORD: ""
+          APPLE_ID: ""
+          APPLE_APP_SPECIFIC_PASSWORD: ""
+          APPLE_TEAM_ID: ""
+        run: |
+          set -euo pipefail
+          pnpm exec electron-vite build --config ../../mindpool/desktop/electron.vite.config.ts
+          case "${{ matrix.plat }}" in
+            darwin-*) target=--mac ;;
+            windows-*) target=--win ;;
+            linux-*) target=--linux ;;
+          esac
+          if [[ "${{ matrix.arch }}" == amd64 ]]; then arch=--x64; else arch=--arm64; fi
+          pnpm exec electron-builder --config ../../mindpool/desktop/electron-builder.config.ts "$target" "$arch" --publish never
+          ls -la release
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Mindpool-desktop-${{ matrix.plat }}
+          path: |
+            desktop/src/release/Mindpool-desktop-*.dmg
+            desktop/src/release/Mindpool-desktop-*.exe
+            desktop/src/release/Mindpool-desktop-*.deb
+          if-no-files-found: error
+          retention-days: 14

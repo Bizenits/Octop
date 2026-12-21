@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { App, Button, Descriptions, Input, Result } from "antd";
 import PageShell from "@/layouts/PageShell";
 import { serverApi, type EnrollLookup } from "../mindpool/api";
+import { clearReturnTo } from "../mindpool/returnTo";
 import "../i18n";
 import styles from "../WorkMode/work.module.less";
 
@@ -36,6 +37,7 @@ export default function EnrollPage() {
   };
 
   useEffect(() => {
+    clearReturnTo();
     const c = params.get("code");
     if (c) void lookup(c);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -47,6 +49,8 @@ export default function EnrollPage() {
     try {
       const res = await serverApi.decide(found.user_code, approve);
       setDone(res.status);
+      // Signed-in from the client's own browser: hand the browser back to it.
+      if (res.redirect) window.location.assign(res.redirect);
     } catch (err) {
       message.error(errorText(err));
     } finally {
@@ -59,8 +63,16 @@ export default function EnrollPage() {
       <PageShell title={t("mindpool.enroll.title")}>
         <Result
           status={done === "approved" ? "success" : "info"}
-          title={t(`mindpool.enroll.done.${done}`, { defaultValue: done })}
-          subTitle={done === "approved" ? t("mindpool.enroll.backToComputer") : undefined}
+          title={
+            done === "approved" && found?.sso
+              ? t("mindpool.enroll.backHome")
+              : t(`mindpool.enroll.done.${done}`, { defaultValue: done })
+          }
+          subTitle={
+            done === "approved"
+              ? t(found?.sso ? "mindpool.enroll.backHomeHint" : "mindpool.enroll.backToComputer")
+              : undefined
+          }
         />
       </PageShell>
     );
@@ -100,12 +112,15 @@ export default function EnrollPage() {
           </Descriptions>
           {found.status === "pending" ? (
             <>
+              {found.sso ? <h3 className={styles.title}>{t("mindpool.enroll.ssoTitle")}</h3> : null}
               <p className={styles.muted}>
-                {t("mindpool.enroll.confirm", { user: found.you.label })}
+                {t(found.sso ? "mindpool.enroll.ssoConfirm" : "mindpool.enroll.confirm", {
+                  user: found.you.label,
+                })}
               </p>
               <div className={styles.row}>
                 <Button type="primary" loading={busy} onClick={() => void decide(true)}>
-                  {t("mindpool.enroll.approve")}
+                  {t(found.sso ? "mindpool.enroll.allow" : "mindpool.enroll.approve")}
                 </Button>
                 <Button danger loading={busy} onClick={() => void decide(false)}>
                   {t("mindpool.enroll.deny")}

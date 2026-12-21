@@ -2,7 +2,7 @@
  * Overlay of dashboard/src/layouts/sidebarNav.tsx.
  * Puts the Mindpool entries at the top of the sidebar, by role.
  */
-import { FolderKanban, LayoutDashboard, MonitorSmartphone, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, FolderKanban, LayoutDashboard, MonitorSmartphone, ShieldCheck } from "lucide-react";
 import "../src/i18n";
 import type { OctopUser } from "../../../dashboard/src/api/modules/auth";
 import {
@@ -11,6 +11,7 @@ import {
   type NavSection,
 } from "../../../dashboard/src/layouts/sidebarNav.tsx";
 import { cachedRole, type MindpoolRole } from "../src/mindpool/role";
+import { canSwitchMode } from "../src/ModeSwitch/mode";
 
 export * from "../../../dashboard/src/layouts/sidebarNav.tsx";
 
@@ -44,22 +45,32 @@ const adminNavItem: NavItem = {
   labelKey: "mindpool.nav.admin",
 };
 
+const modeNavItem: NavItem = {
+  key: "mindpool-mode",
+  path: "/mindpool/mode",
+  icon: <ArrowLeftRight size={16} strokeWidth={1.8} />,
+  labelKey: "mindpool.nav.mode",
+};
+
 /** The keys the sidebar customizer must never see (the server rejects them). */
 export const MINDPOOL_NAV_KEYS = new Set([
   WORKBENCH_NAV_KEY,
   projectsNavItem.key,
   workNavItem.key,
   adminNavItem.key,
+  modeNavItem.key,
 ]);
 
 export function mindpoolNavItems(
   role: MindpoolRole,
   user: OctopUser | null,
+  desktop: boolean = canSwitchMode(),
 ): NavItem[] {
-  if (role === "work") return [projectsNavItem, workbenchNavItem, workNavItem];
-  if (role === "server" && user?.role === "admin")
-    return [workbenchNavItem, adminNavItem];
-  return [workbenchNavItem];
+  const mode = desktop ? [modeNavItem] : [];
+  if (role === "work") return [projectsNavItem, workbenchNavItem, workNavItem, ...mode];
+  if (role === "server")
+    return user?.role === "admin" ? [workbenchNavItem, adminNavItem] : [workbenchNavItem];
+  return [workbenchNavItem, ...mode];
 }
 
 /** Prepend Mindpool items to the first (ungrouped) block. */

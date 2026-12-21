@@ -7,7 +7,9 @@ j(){ python3 -c "import sys,json;d=json.load(sys.stdin);print($1)"; }
 CODE=$(curl -s $W/api/mindpool/client/status -H "$H" | j 'd["pending"]["user_code"]')
 echo "1 enroll code: $CODE"
 curl -s "$S/api/mindpool/enroll/lookup?code=$CODE" -H "authorization: Bearer $AT" | j '"  lookup:", d["status"], d["device"]["name"]'
-curl -s -X POST $S/api/mindpool/enroll/decide -H "authorization: Bearer $AT" -H 'content-type: application/json' -d "{\"user_code\":\"$CODE\",\"approve\":true}" >/dev/null; sleep 7
+# The approval page sends the browser back to this computer; follow it like a browser would.
+BACK=$(curl -s -X POST $S/api/mindpool/enroll/decide -H "authorization: Bearer $AT" -H 'content-type: application/json' -d "{\"user_code\":\"$CODE\",\"approve\":true}" | j 'd.get("redirect","")')
+[ -n "$BACK" ] && curl -s -o /dev/null "$BACK"; sleep 2
 curl -s $W/api/mindpool/client/status -H "$H" | j '"2 status:", d["status"], d["user"].get("label"), d["policy"]["models"]'
 curl -s -X POST $W/api/mindpool/projects -H "$H" -H 'content-type: application/json' -d '{"path":"/tmp/mp/proj"}' > /tmp/mp/p.json
 P=$(j 'd["project_id"]' < /tmp/mp/p.json); A=$(j 'd["agent_id"]' < /tmp/mp/p.json); echo "$A" > /tmp/mp/agent

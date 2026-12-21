@@ -39,7 +39,9 @@ SCHEMA = (
         user_id          BIGINT NOT NULL DEFAULT 0,
         device_id        TEXT NOT NULL DEFAULT '',
         created_at       BIGINT NOT NULL,
-        expires_at       BIGINT NOT NULL
+        expires_at       BIGINT NOT NULL,
+        redirect_uri     TEXT NOT NULL DEFAULT '',
+        confirm_hash     TEXT NOT NULL DEFAULT ''
     )""",
     """CREATE TABLE IF NOT EXISTS mindpool_policies (
         name       TEXT PRIMARY KEY,
@@ -96,6 +98,12 @@ ENROLL_TTL_SECONDS = 600
 TICKET_TTL_SECONDS = 12 * 3600
 # No 0/O/1/I so a code read aloud or copied by hand stays unambiguous.
 _USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+MIGRATIONS = (
+    "ALTER TABLE mindpool_enrollments ADD COLUMN redirect_uri TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE mindpool_enrollments ADD COLUMN confirm_hash TEXT NOT NULL DEFAULT ''",
+)
 
 
 def now() -> int:
@@ -171,11 +179,26 @@ class MindpoolStore:
         with self._db.transaction() as conn:
             for stmt in SCHEMA:
                 conn.execute(stmt)
+        # Columns added after the first release; ADD COLUMN fails when present.
+        for stmt in MIGRATIONS:
+            try:
+                with self._db.transaction() as conn:
+                    conn.execute(stmt)
+            except Exception:  # noqa: BLE001 - column already there
+                pass
 
     # ── Enrollment ────────────────────────────────────────────────────────
 
-    def start_enrollment(self, device: dict[str, str]) -> tuple[str, str, int]:
-        """Return ``(device_code, user_code, expires_at)``; the device code is shown once."""
+    def start_enrollment(
+        self, device: dict[str, str], redirect_uri: str = ""
+    ) -> tuple[str, str, int]:
+        """Return ``(device_code, user_code, expires_at)``; the device code is shown once.
+
+        With ``redirect_uri`` (a loopback address on the computer that asked),
+        approval sends the browser back there with a one-time confirm value,
+        and the token is only issued to a poll that presents it. That ties the
+        sign-in to the browser on the same computer.
+        """
         device_code = secrets.token_urlsafe(32)
         ts = now()
         expires = ts + ENROLL_TTL_SECONDS
@@ -190,8 +213,9 @@ class MindpoolStore:
                     break
             conn.execute(
                 "INSERT INTO mindpool_enrollments(device_code_hash, user_code, device_json, "
-                "status, created_at, expires_at) VALUES (?, ?, ?, 'pending', ?, ?)",
-                (token_hash(device_code), user_code, json.dumps(device), ts, expires),
+                "status, created_at, expires_at, redirect_uri) "
+                "VALUES (?, ?, ?, 'pending', ?, ?, ?)",
+                (token_hash(device_code), user_code, json.dumps(device), ts, expires, redirect_uri),
             )
         return device_code, user_code, expires
 
@@ -207,31 +231,47 @@ class MindpoolStore:
         d["device"] = json.loads(d.pop("device_json") or "{}")
         return d
 
-    def decide_enrollment(self, user_code: str, user_id: int, approve: bool) -> str:
-        """Approve or deny a pending code; return the resulting status."""
+    def decide_enrollment(
+        self, user_code: str, user_id: int, approve: bool
+    ) -> tuple[str, str | None]:
+        """Approve or deny a pending code.
+
+        Returns ``(status, confirm)``; ``confirm`` is set when the enrollment
+        came with a loopback redirect and was approved just now.
+        """
         code = normalize_user_code(user_code)
         ts = now()
         with self._db.transaction() as conn:
             r = conn.execute(
-                "SELECT status, expires_at FROM mindpool_enrollments WHERE user_code = ?",
+                "SELECT status, expires_at, redirect_uri FROM mindpool_enrollments "
+                "WHERE user_code = ?",
                 (code,),
             ).fetchone()
             if r is None:
-                return "not_found"
+                return "not_found", None
             d = _row(r)
             if d["status"] != "pending":
-                return str(d["status"])
+                return str(d["status"]), None
             if int(d["expires_at"]) < ts:
-                return "expired"
+                return "expired", None
             status = "approved" if approve else "denied"
+            confirm = secrets.token_urlsafe(24) if approve and d["redirect_uri"] else None
             conn.execute(
-                "UPDATE mindpool_enrollments SET status = ?, user_id = ? WHERE user_code = ?",
-                (status, user_id, code),
+                "UPDATE mindpool_enrollments SET status = ?, user_id = ?, confirm_hash = ? "
+                "WHERE user_code = ?",
+                (status, user_id, token_hash(confirm) if confirm else "", code),
             )
-        return status
+        return status, confirm
 
-    def poll_enrollment(self, device_code: str) -> tuple[str, Device | None, str | None]:
-        """``(status, device, device_token)``; the token is issued exactly once."""
+    def poll_enrollment(
+        self, device_code: str, confirm: str = ""
+    ) -> tuple[str, Device | None, str | None]:
+        """``(status, device, device_token)``; the token is issued exactly once.
+
+        An approved enrollment that came with a redirect stays
+        ``awaiting_confirm`` until the poll carries the confirm value that the
+        approval sent to the loopback address.
+        """
         h = token_hash(device_code)
         ts = now()
         with self._db.transaction() as conn:
@@ -246,6 +286,10 @@ class MindpoolStore:
                 return "expired", None, None
             if status != "approved":
                 return status, None, None
+            if d.get("confirm_hash") and not (
+                confirm and secrets.compare_digest(token_hash(confirm), str(d["confirm_hash"]))
+            ):
+                return "awaiting_confirm", None, None
             info = json.loads(d["device_json"] or "{}")
             token = "mpd_" + secrets.token_urlsafe(32)
             device_id = new_ulid()

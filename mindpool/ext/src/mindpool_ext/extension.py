@@ -90,6 +90,7 @@ class MindpoolExtension:
         elif self.settings.role == "work":
             # The relay checks its own key and only answers loopback callers.
             prefixes += ["/api/mindpool/client/relay/"]
+            exact += ["/api/mindpool/client/sso/callback"]
         return PublicPaths(
             exact=tuple(exact),
             prefixes=tuple(prefixes),

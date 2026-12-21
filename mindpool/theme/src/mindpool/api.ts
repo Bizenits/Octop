@@ -21,6 +21,8 @@ export type WorkStatus =
 export interface ClientStatus {
   role: "work";
   server_url: string;
+  /** The address came from the installer or environment and cannot be changed here. */
+  server_locked?: boolean;
   status: WorkStatus;
   user: { id?: number; label?: string };
   device: { device_id?: string; name?: string };
@@ -28,6 +30,8 @@ export interface ClientStatus {
     user_code: string;
     verification_url: string;
     expires_at: number;
+    /** Sign in with the company account in a browser on this computer. */
+    sso: boolean;
   } | null;
   policy: {
     version: number;
@@ -101,7 +105,12 @@ const enc = encodeURIComponent;
 
 export const workApi = {
   status: () => request<ClientStatus>("/mindpool/client/status"),
-  enroll: () => request<ClientStatus>("/mindpool/client/enroll", { method: "POST" }),
+  /** Start enrolling: `sso` signs in with the company account in this computer's browser. */
+  enroll: (opts: { sso?: boolean; open_browser?: boolean } = {}) =>
+    request<ClientStatus>(
+      "/mindpool/client/enroll",
+      json({ sso: opts.sso ?? true, open_browser: opts.open_browser ?? false }),
+    ),
   sync: () => request<ClientStatus>("/mindpool/client/sync", { method: "POST" }),
   setServer: (server_url: string) =>
     request<ClientStatus>("/mindpool/client/server", {
@@ -145,6 +154,8 @@ export interface EnrollLookup {
   device: { name?: string; os?: string; client_version?: string };
   expires_at: number;
   you: { id: number; label: string };
+  /** Started from the computer's "sign in with company account" button. */
+  sso?: boolean;
 }
 
 export interface Device {
@@ -205,7 +216,10 @@ export interface SessionRow {
 export const serverApi = {
   lookup: (code: string) => request<EnrollLookup>(`/mindpool/enroll/lookup?code=${enc(code)}`),
   decide: (user_code: string, approve: boolean) =>
-    request<{ status: string }>("/mindpool/enroll/decide", json({ user_code, approve })),
+    request<{ status: string; redirect?: string }>(
+      "/mindpool/enroll/decide",
+      json({ user_code, approve }),
+    ),
   myDevices: () => request<Device[]>("/mindpool/me/devices"),
   revokeMine: (id: string) =>
     request<{ revoked: boolean }>(`/mindpool/me/devices/${enc(id)}/revoke`, { method: "POST" }),

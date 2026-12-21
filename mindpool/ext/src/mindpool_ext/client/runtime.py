@@ -119,8 +119,16 @@ class ClientRuntime:
         p = self.state.pending
         return bool(p) and int(p.get("expires_at", 0)) > _now()
 
-    async def begin_enrollment(self) -> dict[str, Any]:
-        """Ask the server for a fresh user code. Drops any old token."""
+    def sso_callback_url(self) -> str:
+        return f"{self.local_base_url()}/api/mindpool/client/sso/callback"
+
+    async def begin_enrollment(self, sso: bool = True) -> dict[str, Any]:
+        """Ask the server for a fresh user code. Drops any old token.
+
+        With ``sso`` the server sends the approving browser back to this
+        computer's loopback address, so the sign-in only counts when it was
+        done in a browser on this computer.
+        """
         url = self.server_url
         if not url:
             self.state.status = "unconfigured"
@@ -132,6 +140,8 @@ class ClientRuntime:
             "client_version": __version__,
             "instance_id": self.state.instance_id,
         }
+        if sso:
+            body["redirect_uri"] = self.sso_callback_url()
         try:
             resp = await self._http.post(f"{url}/api/mindpool/enroll/start", json=body)
             resp.raise_for_status()
@@ -151,6 +161,7 @@ class ClientRuntime:
             "verification_path": data.get("verification_path", ""),
             "expires_at": int(data.get("expires_at", 0)),
             "interval": int(data.get("interval", 5)),
+            "sso": sso,
         }
         self.state.status = "pending"
         self.state.last_error = ""
@@ -164,7 +175,7 @@ class ClientRuntime:
         try:
             resp = await self._http.post(
                 f"{self.server_url}/api/mindpool/enroll/poll",
-                json={"device_code": p["device_code"]},
+                json={"device_code": p["device_code"], "confirm": p.get("confirm", "")},
             )
             resp.raise_for_status()
             data = resp.json()
@@ -190,6 +201,18 @@ class ClientRuntime:
                 "expired": "入网码已过期，请重新获取",
             }.get(status, "入网请求已失效，请重新获取")
             save_state(self.state)
+
+    async def confirm_sso(self, user_code: str, confirm: str) -> bool:
+        """The approving browser came back to this computer; finish enrolling."""
+        p = self.state.pending
+        if not p or not p.get("sso") or not confirm:
+            return False
+        if str(p.get("user_code", "")).replace("-", "") != user_code.replace("-", "").upper():
+            return False
+        p["confirm"] = confirm
+        save_state(self.state)
+        await self._poll_enrollment()
+        return self.state.status == "enrolled"
 
     # ── bundle ────────────────────────────────────────────────────────────
 

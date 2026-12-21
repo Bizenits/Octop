@@ -89,6 +89,7 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
     return {
         "role": "work",
         "server_url": server_url,
+        "server_locked": bool(os.environ.get("MINDPOOL_SERVER_URL")),
         "status": state.status if server_url else "unconfigured",
         "user": state.user,
         "device": state.device,
@@ -98,6 +99,7 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
                 f"{server_url}{pending.get('verification_path', '')}" if pending else ""
             ),
             "expires_at": pending.get("expires_at", 0),
+            "sso": bool(pending.get("sso")),
         }
         if pending
         else None,

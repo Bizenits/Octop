@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
 import time
 import uuid
+import webbrowser
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,13 @@ from .runtime import ClientRuntime
 router = APIRouter(prefix="/api/mindpool/client", tags=["mindpool"])
 
 
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"})
+
+
+def _is_loopback(request: Request) -> bool:
+    return (request.client.host if request.client else "") in _LOOPBACK
+
+
 def _rt(request: Request) -> ClientRuntime:
     rt: ClientRuntime = request.app.state.mindpool_client
     return rt
@@ -48,9 +57,57 @@ async def status(request: Request, _: Any = Depends(current_user)) -> dict[str, 
     return _rt(request).view()
 
 
-@router.post("/enroll", summary="Get a new enrollment code from the company server")
-async def enroll(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
-    return await _rt(request).begin_enrollment()
+class EnrollBody(BaseModel):
+    sso: bool = Field(
+        default=True,
+        description="Sign in with the company account in a browser on this computer.",
+    )
+    open_browser: bool = Field(
+        default=False, description="Open the sign-in page in this computer's default browser."
+    )
+
+
+@router.post("/enroll", summary="Start enrolling this computer with the company server")
+async def enroll(
+    request: Request, body: EnrollBody | None = None, _: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    body = body or EnrollBody()
+    rt = _rt(request)
+    view = await rt.begin_enrollment(sso=body.sso)
+    url = (view.get("pending") or {}).get("verification_url", "")
+    if body.open_browser and url and _is_loopback(request):
+        # The work instance runs on the employee's own computer (desktop app or
+        # `mindpool work`), so its default browser is the right one.
+        await asyncio.get_running_loop().run_in_executor(None, webbrowser.open, url)
+    return view
+
+
+_DONE_PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<title>Mindpool</title><style>body{{font:16px/1.6 -apple-system,"PingFang SC",
+"Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;
+min-height:90vh;margin:0;color:#1f2329}}div{{max-width:420px;text-align:center}}
+h1{{font-size:22px}}p{{color:#646a73}}</style></head><body><div><h1>{title}</h1>
+<p>{body}</p></div></body></html>"""
+
+
+@router.get("/sso/callback", summary="Browser lands here after approving this computer")
+async def sso_callback(request: Request, code: str = "", confirm: str = "") -> Any:
+    from fastapi.responses import HTMLResponse
+
+    if not _is_loopback(request):
+        return HTMLResponse(status_code=403, content="forbidden")
+    ok = await _rt(request).confirm_sso(code[:20], confirm[:200])
+    if ok:
+        page = _DONE_PAGE.format(
+            title="已登录公司账号",
+            body="这台电脑已进入工作模式。可以关掉这个页面，回到 Mindpool。",
+        )
+        return HTMLResponse(page)
+    page = _DONE_PAGE.format(
+        title="没能完成登录",
+        body="这次登录已失效或不是从这台电脑发起的。回到 Mindpool，再点一次“用公司账号登录”。",
+    )
+    return HTMLResponse(page, status_code=400)
 
 
 @router.post("/sync", summary="Fetch the work policy now")
@@ -91,7 +148,9 @@ async def set_server(
     data.update({"role": "work", "server_url": url})
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     rt = _rt(request)
-    return await rt.begin_enrollment()
+    rt.state.pending = {}
+    rt.state.status = "not_enrolled"
+    return rt.view()
 
 
 # Paths a locked work instance still serves, so the dashboard can load and
@@ -406,8 +465,7 @@ class OpenBody(BaseModel):
 async def open_file(
     project_id: str, body: OpenBody, request: Request, _: Any = Depends(current_user)
 ) -> Any:
-    host = request.client.host if request.client else ""
-    if host not in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"):
+    if not _is_loopback(request):
         return JSONResponse(status_code=403, content={"message": "只能在这台电脑上打开文件"})
     p = _find(project_id)
     if p is None:

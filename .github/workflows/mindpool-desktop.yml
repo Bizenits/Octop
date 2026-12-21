@@ -6,10 +6,18 @@ name: Mindpool Desktop Package
 # the shell starts through mindpool/desktop/main/entry.ts (personal / work
 # mode). Upstream files are not changed; this mirrors octop-desktop.yml.
 #
-# Run it from the Actions tab (Run workflow). Optional: the company server
-# address, baked into the installer so employees never type it.
+# Runs on every push to mindpool/main that touches mindpool/ (macOS Apple
+# silicon, Windows and Linux), and from the Actions tab (Run workflow) once
+# this file is on the default branch, where you can also bake in the company
+# server address so employees never type it. On a fork, Actions must first be
+# enabled in the repository's Actions tab.
 
 on:
+  push:
+    branches: [mindpool/main]
+    paths:
+      - "mindpool/**"
+      - ".github/workflows/mindpool-desktop.yml"
   workflow_dispatch:
     inputs:
       platforms:
@@ -71,7 +79,7 @@ jobs:
     steps:
       - id: set
         env:
-          PLATFORMS: ${{ github.event.inputs.platforms || 'all' }}
+          PLATFORMS: ${{ github.event.inputs.platforms || 'darwin-arm64,windows-amd64,linux-amd64' }}
         run: |
           set -euo pipefail
           python3 <<'PY'
@@ -181,7 +189,7 @@ jobs:
           PY
 
       - name: Company server preset
-        if: github.event.inputs.server_url != ''
+        if: github.event.inputs.server_url != '' && github.event.inputs.server_url != null
         env:
           SERVER_URL: ${{ github.event.inputs.server_url }}
         run: |

@@ -18,7 +18,13 @@
 ### 试用（macOS / Linux）
 
 1. 按上游 README 装好 Octop 1.0.3b12 或更新版本（装在 `~/.octop/venv`）。
-2. 拿到本分支代码和主题包（`mindpool/theme/build/mindpool-workbench/`，没有的话先按下面"从源码构建"构建），装扩展：
+2. 拿到本分支代码，再准备主题：用现成的主题包 `mindpool-workbench.zip` 就解压到源码里，不用自己构建（也可以按下面"从源码构建"自己构建）：
+
+   ```bash
+   unzip -o mindpool-workbench.zip -d mindpool/theme/build/mindpool-workbench
+   ```
+
+   然后装扩展：
 
    ```bash
    mindpool/bin/mindpool install

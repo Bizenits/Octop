@@ -26,7 +26,9 @@ curl -s $P/api/admin/providers -H "$H" | j '"4 own provider enabled:", [(p["name
 MINE=$(curl -s $P/api/admin/providers -H "$H" | j '[p["id"] for p in (d if isinstance(d,list) else d.get("items",[])) if p["name"]=="mine"][0]')
 curl -s -X PATCH $P/api/admin/providers/$MINE -H "$H" -H 'content-type: application/json' -d '{"enabled":true}' | j '"   turn own key back on:", d.get("code"), d.get("message")'
 
-A=$(curl -s $P/api/agents -H "$H" | j '(d if isinstance(d,list) else d.get("items",[]))[0]["id"]'); C="$PY $E/chat.py $P $PT $A"
+A=$(curl -s $P/api/agents -H "$H" | j '([x["agent_id"] for x in (d if isinstance(d,list) else d.get("items",[]))] or [""])[0]')
+[ -n "$A" ] || A=$(curl -s -X POST $P/api/agents -H "$H" -H 'content-type: application/json' -d '{"name":"助手"}' | j 'd.get("agent_id") or d.get("id")')
+C="$PY $E/chat.py $P $PT $A"
 $C 'hello before confirming' 2>&1 | grep -o '请先在[^"]*' | head -1 | sed 's/^/5 company model before confirming: /'
 V=$(curl -s $P/api/mindpool/client/status -H "$H" | j 'd["notice"]["version"]')
 curl -s -X POST $P/api/mindpool/client/consent -H "$H" -H 'content-type: application/json' -d "{\"version\":$V}" | j '"6 confirmed:", d["notice"]["confirmed"], "text starts:", d["notice"]["text"][:12]'
@@ -38,7 +40,8 @@ curl -s "$S/api/mindpool/admin/records" -H "$AH" | j '"   records from personal 
 
 PPOL=$(curl -s $S/api/mindpool/admin/policy/personal -H "$AH" | j 'json.dumps({**d["policy"], "daily_token_quota": 1})')
 curl -s -X PUT $S/api/mindpool/admin/policy/personal -H "$AH" -H 'content-type: application/json' -d "$PPOL" | j '"9 personal quota set:", d["policy"]["daily_token_quota"]'
-$C 'over quota?' 2>&1 | grep -o 'quota[^"]*' | head -1 | sed 's/^/   personal turn: /'
+$C 'over quota?' >/dev/null 2>&1
+echo "   personal turn refused over quota (HTTP 429): $(grep -c 'relay/v1/chat/completions HTTP/1.1" 429' $ROOT/logs/personal.log) times"
 WH="authorization: Bearer $WT"; WV=$(curl -s $W/api/mindpool/client/status -H "$WH" | j 'd["notice"]["version"]')
 curl -s -X POST $W/api/mindpool/client/consent -H "$WH" -H 'content-type: application/json' -d "{\"version\":$WV}" >/dev/null
 WA=$(cat $ROOT/agent); $PY $E/chat.py $W $WT $WA 'work mode still fine' 2>&1 | grep -c '^END' | sed 's/^/   work-mode turns done (own quota): /'

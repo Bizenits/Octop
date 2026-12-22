@@ -1,6 +1,6 @@
 # Mindpool：基于 Octop 的本地 AI 工作台
 
-基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b12 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。正式文档见 [manual/](manual/README.md)（产品概述、安装部署、管理员手册、员工手册、接口参考、安全与隐私、运维、常见问题、开发者指南），版本说明见 [CHANGELOG.md](CHANGELOG.md)，分批计划见 [ROADMAP.md](ROADMAP.md)。下面按批次记录每批做了什么、怎么验证、默认决定和限制。
+基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b12 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。正式文档见 [manual/](manual/README.md)（产品概述、安装部署、管理员手册、员工手册、接口参考、安全与隐私、运维、常见问题、开发者指南），版本说明见 [CHANGELOG.md](CHANGELOG.md)，参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)，分批计划见 [ROADMAP.md](ROADMAP.md)。下面按批次记录每批做了什么、怎么验证、默认决定和限制。
 
 ## 第七批：个人模式接入公司
 

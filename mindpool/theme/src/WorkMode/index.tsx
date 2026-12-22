@@ -9,6 +9,7 @@ import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import { workApi } from "../mindpool/api";
 import "../i18n";
+import ClientCatalogCard from "../Catalog/ClientCatalogCard";
 import StatusBar from "./StatusBar";
 import { useWorkStatus } from "./useWorkStatus";
 import styles from "./work.module.less";
@@ -187,6 +188,10 @@ export default function WorkModePage() {
             {t("mindpool.work.syncNow")}
           </Button>
         </div>
+      ) : null}
+
+      {status && (s === "enrolled" || s === "offline") ? (
+        <ClientCatalogCard status={status} onChange={reload} className={styles.card} />
       ) : null}
     </PageShell>
   );

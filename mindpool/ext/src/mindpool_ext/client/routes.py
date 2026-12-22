@@ -111,6 +111,29 @@ async def sso_callback(request: Request, code: str = "", confirm: str = "") -> A
     return HTMLResponse(page, status_code=400)
 
 
+@router.post("/catalog/sync", summary="Fetch the company catalog now")
+async def catalog_sync(request: Request, _: Any = Depends(current_user)) -> Any:
+    rt = _rt(request)
+    if not rt.state.device_token:
+        return JSONResponse(status_code=409, content={"message": "这台电脑还没有完成入网"})
+    await rt.sync_catalog()
+    return rt.view()
+
+
+@router.post("/catalog/{kind}/{ref_id}/install", summary="Install an optional catalog item")
+async def catalog_install(
+    kind: str, ref_id: str, request: Request, _: Any = Depends(current_user)
+) -> Any:
+    rt = _rt(request)
+    if not any(i.get("kind") == kind and i.get("ref_id") == ref_id for i in rt.state.catalog):
+        return JSONResponse(status_code=404, content={"message": "公司目录里没有这一项"})
+    try:
+        await rt.install_item(kind, ref_id)
+    except Exception as exc:
+        return JSONResponse(status_code=502, content={"message": f"安装失败：{exc}"})
+    return rt.view()
+
+
 class ConsentBody(BaseModel):
     version: int = Field(ge=1)
 

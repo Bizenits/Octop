@@ -14,6 +14,7 @@ from octop.api.deps import current_user, require_admin
 from octop.infra.errors import ErrorCode, OctopError
 
 from .. import __version__
+from .. import catalog as company_catalog
 from ..records_shape import Redactor, shape_record
 from .analysis import AnalysisSettings, profile
 from .auth import DeviceAuthError, authenticate_device
@@ -696,3 +697,116 @@ async def admin_profile(
         viewer_id=int(viewer.id), owner_id=user_id, record_id="", action="profile"
     )
     return _profile_for(rt, user_id, days)
+
+
+# ── Company catalog of skill packages and experts (../catalog.py) ────────────
+
+
+def _catalog_items(rt: ServerRuntime) -> list[dict[str, Any]]:
+    """Published entries that still exist, with name, description and content hash."""
+    items = []
+    for entry in rt.store.catalog():
+        try:
+            meta, files = company_catalog.read_item(rt.server, entry["kind"], entry["ref_id"])
+        except LookupError:
+            continue
+        items.append(
+            {
+                "kind": entry["kind"],
+                "ref_id": entry["ref_id"],
+                "required": entry["required"],
+                "note": entry["note"],
+                "name": meta.get("name", ""),
+                "description": meta.get("description", ""),
+                "hash": company_catalog.content_hash(files, meta),
+                "files": len(files),
+                "size": sum(len(d) for _, d in files),
+                "updated_at": entry["updated_at"],
+            }
+        )
+    items.sort(key=lambda i: (not i["required"], i["name"]))
+    return items
+
+
+@router.get("/device/catalog", summary="Skill packages and experts the company publishes")
+async def device_catalog(request: Request) -> Any:
+    rt = _rt(request)
+    try:
+        authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _device_error(exc)
+    return {"items": _catalog_items(rt)}
+
+
+@router.get("/device/catalog/{kind}/{ref_id}", summary="Files of one published catalog item")
+async def device_catalog_bundle(kind: str, ref_id: str, request: Request) -> Any:
+    rt = _rt(request)
+    try:
+        authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _device_error(exc)
+    if not any(e["kind"] == kind and e["ref_id"] == ref_id for e in rt.store.catalog()):
+        return JSONResponse(status_code=404, content={"message": "not in the company catalog"})
+    try:
+        meta, files = company_catalog.read_item(rt.server, kind, ref_id)
+        return company_catalog.encode_bundle(kind, ref_id, meta, files)
+    except LookupError:
+        return JSONResponse(status_code=404, content={"message": "not found"})
+    except ValueError as exc:
+        return JSONResponse(status_code=413, content={"message": str(exc)})
+
+
+@admin.get("/catalog", summary="The company catalog and what can be added to it")
+async def admin_catalog(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+    rt = _rt(request)
+    services = rt.server.services
+    return {
+        "items": _catalog_items(rt),
+        "available": {
+            "skill_package": [
+                {"ref_id": r.id, "name": r.name, "description": r.description}
+                for r in services.skill_package_repo.list_all()
+            ],
+            "expert": [
+                {"ref_id": r.id, "name": r.name, "description": r.description}
+                for r in services.published_expert_repo.list_all()
+            ],
+        },
+    }
+
+
+class CatalogEntry(BaseModel):
+    required: bool = Field(default=False, description="Installed on every work instance.")
+    note: str = Field(default="", max_length=500)
+
+
+@admin.put(
+    "/catalog/{kind}/{ref_id}", summary="Publish a skill package or expert to work instances"
+)
+async def admin_put_catalog(
+    kind: str,
+    ref_id: str,
+    body: CatalogEntry,
+    request: Request,
+    user: Any = Depends(require_admin()),
+) -> dict[str, Any]:
+    rt = _rt(request)
+    if kind not in company_catalog.KINDS:
+        raise HTTPException(422, f"kind must be one of {company_catalog.KINDS}")
+    try:
+        company_catalog.read_item(rt.server, kind, ref_id)
+    except LookupError:
+        raise HTTPException(
+            404, "no such skill package or published expert on this server"
+        ) from None
+    rt.store.put_catalog(kind, ref_id, body.required, body.note, int(user.id))
+    return {"items": _catalog_items(rt)}
+
+
+@admin.delete("/catalog/{kind}/{ref_id}", summary="Stop publishing a catalog item")
+async def admin_delete_catalog(
+    kind: str, ref_id: str, request: Request, _: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    rt.store.delete_catalog(kind, ref_id)
+    return {"items": _catalog_items(rt)}

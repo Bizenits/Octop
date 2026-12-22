@@ -19,6 +19,7 @@ import PageShell from "@/layouts/PageShell";
 import RecordsView from "../WorkRecords/RecordsView";
 import ReleasesTab from "../Releases/ReleasesTab";
 import InsightsTab from "../Insights/InsightsTab";
+import CatalogTab from "../Catalog/CatalogTab";
 import {
   serverApi,
   type ConsentRow,
@@ -323,6 +324,7 @@ export default function AdminPage() {
             children: <RecordsView admin users={people} />,
           },
           { key: "insights", label: t("mindpool.admin.tabs.insights"), children: <InsightsTab /> },
+          { key: "catalog", label: t("mindpool.admin.tabs.catalog"), children: <CatalogTab /> },
           { key: "audit", label: t("mindpool.admin.tabs.audit"), children: auditTab },
           { key: "releases", label: t("mindpool.admin.tabs.releases"), children: <ReleasesTab /> },
         ]}

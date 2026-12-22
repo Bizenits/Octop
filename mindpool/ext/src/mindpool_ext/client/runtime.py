@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 
 from .. import __version__
+from .. import catalog as company_catalog
 from ..settings import load_settings
 from .projects import load_projects
 from .records import RecordQueue, TurnReader, prepare
@@ -33,6 +34,7 @@ TICKET_MARGIN = 600
 USAGE_BATCH = 200
 TELEMETRY_INTERVAL = 60
 IDLE_INTERVAL = 10
+CATALOG_INTERVAL = 600
 
 
 def _now() -> int:
@@ -49,6 +51,8 @@ class ClientRuntime:
         self._relay_http: httpx.AsyncClient | None = None
         self._last_bundle_at = 0.0
         self._last_telemetry_at = 0.0
+        self._last_catalog_at = 0.0
+        self._catalog_lock = asyncio.Lock()
         self._queue: RecordQueue | None = None
         self._reader: TurnReader | None = None
 
@@ -549,6 +553,69 @@ class ClientRuntime:
             self.state.records_sent += len(batch)
             save_state(self.state)
 
+    # ── company catalog (skill packages and experts) ──────────────────────
+
+    async def sync_catalog(self) -> None:
+        """Fetch the catalog, install required items, update what is installed."""
+        assert self._http is not None
+        try:
+            resp = await self._http.get(
+                f"{self.server_url}/api/mindpool/device/catalog", headers=self._auth()
+            )
+        except httpx.HTTPError:
+            return
+        if resp.status_code in (401, 403):
+            self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+            return
+        if resp.status_code >= 400:
+            return
+        items = list((resp.json() or {}).get("items") or [])
+        self.state.catalog = items
+        save_state(self.state)
+        errors = []
+        for item in items:
+            key = f"{item['kind']}:{item['ref_id']}"
+            have = self.state.catalog_installed.get(key)
+            if (item.get("required") and have is None) or (
+                have and have.get("hash") != item.get("hash")
+            ):
+                try:
+                    await self.install_item(item["kind"], item["ref_id"])
+                except Exception as exc:  # one broken item must not stop the others
+                    errors.append(f"{item.get('name')}: {exc}")
+        self.state.catalog_error = "；".join(errors)[:500]
+        save_state(self.state)
+
+    async def install_item(self, kind: str, ref_id: str) -> dict[str, Any]:
+        assert self._http is not None
+        async with self._catalog_lock:
+            resp = await self._http.get(
+                f"{self.server_url}/api/mindpool/device/catalog/{kind}/{ref_id}",
+                headers=self._auth(),
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(_message(resp, f"公司服务器返回 HTTP {resp.status_code}"))
+            bundle = resp.json()
+            key = f"{kind}:{ref_id}"
+            have = self.state.catalog_installed.get(key) or {}
+            local_id = await asyncio.to_thread(
+                company_catalog.install, self.server, bundle, have.get("local_id")
+            )
+            if kind == "skill_package" and self.server.app_runtime is not None:
+                with contextlib.suppress(Exception):
+                    await self.server.app_runtime.agent_registry.refresh_agents_for_package(
+                        local_id
+                    )
+            entry = {
+                "local_id": local_id,
+                "hash": bundle.get("hash"),
+                "name": (bundle.get("meta") or {}).get("name", ""),
+                "installed_at": _now(),
+            }
+            self.state.catalog_installed[key] = entry
+            save_state(self.state)
+            return entry
+
     # ── loop ──────────────────────────────────────────────────────────────
 
     async def _tick(self) -> float:
@@ -577,6 +644,9 @@ class ClientRuntime:
             await self.push_usage()
             if not self.state.locked:
                 await self.push_records()
+        if not self.state.locked and now - self._last_catalog_at >= CATALOG_INTERVAL:
+            self._last_catalog_at = now
+            await self.sync_catalog()
         return 30.0 if self.state.status == "offline" else float(TELEMETRY_INTERVAL)
 
     async def _loop(self) -> None:

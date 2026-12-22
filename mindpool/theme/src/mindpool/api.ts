@@ -44,9 +44,25 @@ export interface ClientStatus {
   /** What the company records in work mode; AI stays off until it is confirmed. */
   notice?: { version: number; text: string; confirmed: number; pending: boolean } | null;
   records_sent?: number;
+  catalog?: ClientCatalogItem[];
+  catalog_error?: string;
   last_sync_at: number;
   last_error: string;
   events_sent: number;
+}
+
+export type CatalogKind = "skill_package" | "expert";
+
+export interface ClientCatalogItem {
+  kind: CatalogKind;
+  ref_id: string;
+  name: string;
+  description: string;
+  required: boolean;
+  note: string;
+  size: number;
+  installed: boolean;
+  up_to_date: boolean;
 }
 
 export interface Overview {
@@ -115,6 +131,9 @@ export const workApi = {
       json({ sso: opts.sso ?? true, open_browser: opts.open_browser ?? false }),
     ),
   sync: () => request<ClientStatus>("/mindpool/client/sync", { method: "POST" }),
+  syncCatalog: () => request<ClientStatus>("/mindpool/client/catalog/sync", { method: "POST" }),
+  installCatalogItem: (kind: CatalogKind, refId: string) =>
+    request<ClientStatus>(`/mindpool/client/catalog/${kind}/${enc(refId)}/install`, { method: "POST" }),
   consent: (version: number) =>
     request<ClientStatus>("/mindpool/client/consent", json({ version })),
   setServer: (server_url: string) =>
@@ -423,7 +442,32 @@ export interface PeopleOverview {
   daily: { day: string; records: number; tokens: number; people: number }[];
 }
 
+export interface CatalogItem {
+  kind: CatalogKind;
+  ref_id: string;
+  required: boolean;
+  note: string;
+  name: string;
+  description: string;
+  files: number;
+  size: number;
+  updated_at: number;
+}
+
+export interface CatalogView {
+  items: CatalogItem[];
+  available: Record<CatalogKind, { ref_id: string; name: string; description: string }[]>;
+}
+
 export const serverApi = {
+  catalog: () => request<CatalogView>("/mindpool/admin/catalog"),
+  putCatalog: (kind: CatalogKind, refId: string, required: boolean, note = "") =>
+    request<{ items: CatalogItem[] }>(`/mindpool/admin/catalog/${kind}/${enc(refId)}`, {
+      ...json({ required, note }),
+      method: "PUT",
+    }),
+  deleteCatalog: (kind: CatalogKind, refId: string) =>
+    request<{ items: CatalogItem[] }>(`/mindpool/admin/catalog/${kind}/${enc(refId)}`, { method: "DELETE" }),
   analysis: () => request<AnalysisView>("/mindpool/admin/analysis"),
   saveAnalysis: (s: AnalysisSettings) =>
     request<AnalysisSettings>("/mindpool/admin/analysis", { ...json(s), method: "PUT" }),

@@ -38,21 +38,31 @@ def test_record_text_and_batches() -> None:
 
 def test_reply_is_checked_against_the_batch() -> None:
     batch = [_rec(1), _rec(2)]
-    reply = "好的：\n```json\n" + json.dumps(
-        {
-            "assessments": [
-                {"n": 1, "task_type": "文档撰写", "score": 4, "reason": "可直接使用"},
-                {"n": 2, "task_type": "不存在的类型", "score": 9, "reason": "x"},
-                {"n": 7, "task_type": "其他", "score": 3, "reason": "越界"},
-            ],
-            "knowledge": [
-                {"kind": "practice", "title": "先列提纲", "content": "先列提纲再写", "tags": ["写作"], "from": [1, 5]},
-                {"kind": "weird", "title": "x", "content": "y", "from": []},
-                {"title": "", "content": "空标题"},
-            ],
-        },
-        ensure_ascii=False,
-    ) + "\n```"
+    reply = (
+        "好的：\n```json\n"
+        + json.dumps(
+            {
+                "assessments": [
+                    {"n": 1, "task_type": "文档撰写", "score": 4, "reason": "可直接使用"},
+                    {"n": 2, "task_type": "不存在的类型", "score": 9, "reason": "x"},
+                    {"n": 7, "task_type": "其他", "score": 3, "reason": "越界"},
+                ],
+                "knowledge": [
+                    {
+                        "kind": "practice",
+                        "title": "先列提纲",
+                        "content": "先列提纲再写",
+                        "tags": ["写作"],
+                        "from": [1, 5],
+                    },
+                    {"kind": "weird", "title": "x", "content": "y", "from": []},
+                    {"title": "", "content": "空标题"},
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n```"
+    )
     assessments, items = clean_result(parse_reply(reply), batch)
     assert [(a["record"]["id"], a["score"]) for a in assessments] == [("d:t:1", 4)]
     assert items[0]["sources"] == ["d:t:1"] and items[0]["kind"] == "practice"
@@ -61,12 +71,36 @@ def test_reply_is_checked_against_the_batch() -> None:
 
 def test_profile_counts_work_and_scores() -> None:
     records = [
-        {"ts": 1_800_000_000, "tokens": 10, "outcome": "ok", "project_name": "A", "body": json.dumps(_rec(1))},
-        {"ts": 1_800_000_100, "tokens": 5, "outcome": "reverted", "project_name": "A", "body": json.dumps(_rec(2))},
+        {
+            "ts": 1_800_000_000,
+            "tokens": 10,
+            "outcome": "ok",
+            "project_name": "A",
+            "body": json.dumps(_rec(1)),
+        },
+        {
+            "ts": 1_800_000_100,
+            "tokens": 5,
+            "outcome": "reverted",
+            "project_name": "A",
+            "body": json.dumps(_rec(2)),
+        },
     ]
     scores = [
-        {"record_id": "d:t:1", "ts": 1_800_000_000, "task_type": "文档撰写", "score": 4, "reason": "好"},
-        {"record_id": "d:t:2", "ts": 1_800_000_100, "task_type": "文档撰写", "score": 2, "reason": "被撤销"},
+        {
+            "record_id": "d:t:1",
+            "ts": 1_800_000_000,
+            "task_type": "文档撰写",
+            "score": 4,
+            "reason": "好",
+        },
+        {
+            "record_id": "d:t:2",
+            "ts": 1_800_000_100,
+            "task_type": "文档撰写",
+            "score": 2,
+            "reason": "被撤销",
+        },
     ]
     p = profile(records, scores, approved=1)
     assert (p["records"], p["active_days"], p["tokens"], p["reverted"]) == (2, 1, 15, 1)

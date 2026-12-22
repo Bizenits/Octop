@@ -44,6 +44,11 @@ class ClientState:
     records_sent: int = 0
     # Version of the work-record notice the employee confirmed on this computer.
     notice_confirmed: int = 0
+    # Company catalog as last fetched, and what this computer installed from it:
+    # "<kind>:<ref_id>" → {"local_id", "hash", "name", "installed_at"}.
+    catalog: list[dict[str, Any]] = field(default_factory=list)
+    catalog_installed: dict[str, dict[str, Any]] = field(default_factory=dict)
+    catalog_error: str = ""
     # Key the local gateway provider uses to reach this instance's relay.
     relay_secret: str = ""
     # Conversation (thread) id → registered work session and its call ticket.
@@ -139,6 +144,21 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
         if bundle
         else None,
         "records_sent": state.records_sent,
+        "catalog": [
+            {
+                **{
+                    k: i.get(k)
+                    for k in ("kind", "ref_id", "name", "description", "required", "note", "size")
+                },
+                "installed": f"{i.get('kind')}:{i.get('ref_id')}" in state.catalog_installed,
+                "up_to_date": (
+                    state.catalog_installed.get(f"{i.get('kind')}:{i.get('ref_id')}") or {}
+                ).get("hash")
+                == i.get("hash"),
+            }
+            for i in state.catalog
+        ],
+        "catalog_error": state.catalog_error,
         "last_sync_at": state.last_sync_at,
         "last_error": state.last_error,
         "events_sent": state.events_sent,

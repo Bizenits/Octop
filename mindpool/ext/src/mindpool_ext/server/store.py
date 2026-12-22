@@ -124,6 +124,16 @@ SCHEMA = (
         action    TEXT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_record_views_ts ON mindpool_record_views(ts)",
+    # Skill packages and experts the company publishes to work instances.
+    """CREATE TABLE IF NOT EXISTS mindpool_catalog (
+        kind       TEXT NOT NULL,
+        ref_id     TEXT NOT NULL,
+        required   INTEGER NOT NULL DEFAULT 0,
+        note       TEXT NOT NULL DEFAULT '',
+        updated_at BIGINT NOT NULL,
+        updated_by BIGINT NOT NULL,
+        PRIMARY KEY (kind, ref_id)
+    )""",
     # Each time an employee confirms the work-record notice on a device.
     """CREATE TABLE IF NOT EXISTS mindpool_consents (
         id        TEXT PRIMARY KEY,
@@ -732,3 +742,29 @@ class MindpoolStore:
                 "SELECT * FROM mindpool_consents ORDER BY ts DESC LIMIT ?", (limit,)
             ).fetchall()
         return [_row(r) for r in rows]
+
+    # ── Company catalog ───────────────────────────────────────────────────
+
+    def catalog(self) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = [_row(r) for r in conn.execute("SELECT * FROM mindpool_catalog").fetchall()]
+        for r in rows:
+            r["required"] = bool(r["required"])
+        return rows
+
+    def put_catalog(self, kind: str, ref_id: str, required: bool, note: str, user_id: int) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "DELETE FROM mindpool_catalog WHERE kind = ? AND ref_id = ?", (kind, ref_id)
+            )
+            conn.execute(
+                "INSERT INTO mindpool_catalog(kind, ref_id, required, note, updated_at, updated_by) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (kind, ref_id, int(required), note, now(), user_id),
+            )
+
+    def delete_catalog(self, kind: str, ref_id: str) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "DELETE FROM mindpool_catalog WHERE kind = ? AND ref_id = ?", (kind, ref_id)
+            )

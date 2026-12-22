@@ -58,17 +58,33 @@ def _analysis(body: dict[str, object]) -> str | None:
     import re
 
     msgs = body.get("messages") or []
-    if not isinstance(msgs, list) or not msgs or "MINDPOOL_ANALYSIS" not in str(msgs[0].get("content", "")):
+    if (
+        not isinstance(msgs, list)
+        or not msgs
+        or "MINDPOOL_ANALYSIS" not in str(msgs[0].get("content", ""))
+    ):
         return None
     text = str(msgs[-1].get("content", ""))
     ns = [int(n) for n in re.findall(r"\[#(\d+)\]", text)]
     return json.dumps(
         {
             "assessments": [
-                {"n": n, "task_type": "文档撰写", "score": 4 if n % 2 else 3, "reason": f"第{n}轮产出可用"} for n in ns
+                {
+                    "n": n,
+                    "task_type": "文档撰写",
+                    "score": 4 if n % 2 else 3,
+                    "reason": f"第{n}轮产出可用",
+                }
+                for n in ns
             ],
             "knowledge": [
-                {"kind": "practice", "title": "周报先写结论", "content": "先写结论，再列数据和下周计划。", "tags": ["周报"], "from": ns[:1]}
+                {
+                    "kind": "practice",
+                    "title": "周报先写结论",
+                    "content": "先写结论，再列数据和下周计划。",
+                    "tags": ["周报"],
+                    "from": ns[:1],
+                }
             ],
         },
         ensure_ascii=False,
@@ -102,7 +118,13 @@ async def chat(request: Request):  # type: ignore[no-untyped-def]
             "id": "chatcmpl-a",
             "object": "chat.completion",
             "model": body.get("model"),
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": analysis}, "finish_reason": "stop"}],
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": analysis},
+                    "finish_reason": "stop",
+                }
+            ],
             "usage": usage,
         }
     call = _tool_call(body)

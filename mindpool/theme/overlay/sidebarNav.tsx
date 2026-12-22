@@ -11,7 +11,8 @@ import {
   type NavSection,
 } from "../../../dashboard/src/layouts/sidebarNav.tsx";
 import { cachedRole, type MindpoolRole } from "../src/mindpool/role";
-import { canSwitchMode } from "../src/ModeSwitch/mode";
+import { canSwitchMode, currentMode } from "../src/ModeSwitch/mode";
+import ModeToggle from "../src/ModeSwitch/ModeToggle";
 
 export * from "../../../dashboard/src/layouts/sidebarNav.tsx";
 
@@ -52,6 +53,15 @@ const modeNavItem: NavItem = {
   labelKey: "mindpool.nav.mode",
 };
 
+/** Desktop client: the mode switch itself, first in the sidebar, labelled with the current mode. */
+function modeToggleItem(): NavItem {
+  return {
+    ...modeNavItem,
+    icon: <ModeToggle />,
+    labelKey: `mindpool.mode.navLabel.${currentMode()}`,
+  };
+}
+
 /** The keys the sidebar customizer must never see (the server rejects them). */
 export const MINDPOOL_NAV_KEYS = new Set([
   WORKBENCH_NAV_KEY,
@@ -66,11 +76,11 @@ export function mindpoolNavItems(
   user: OctopUser | null,
   desktop: boolean = canSwitchMode(),
 ): NavItem[] {
-  const mode = desktop ? [modeNavItem] : [];
-  if (role === "work") return [projectsNavItem, workbenchNavItem, workNavItem, ...mode];
+  const mode = desktop ? [modeToggleItem()] : [];
+  if (role === "work") return [...mode, projectsNavItem, workbenchNavItem, workNavItem];
   if (role === "server")
     return user?.role === "admin" ? [workbenchNavItem, adminNavItem] : [workbenchNavItem];
-  return [workbenchNavItem, ...mode];
+  return [...mode, workbenchNavItem];
 }
 
 /** Prepend Mindpool items to the first (ungrouped) block. */

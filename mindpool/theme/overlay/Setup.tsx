@@ -19,6 +19,7 @@ import { preferencesApi } from "../../../dashboard/src/api/modules/preferences";
 import { isDesktopShell } from "../../../dashboard/src/utils/desktopBridge";
 import { fetchRole, type MindpoolRole } from "../src/mindpool/role";
 import "../src/i18n";
+import FloatingModeSwitch from "../src/ModeSwitch/FloatingModeSwitch";
 
 const LOCAL_USERNAME = "local";
 
@@ -89,5 +90,10 @@ export default function Setup() {
   }, [desktop]);
   if (role === undefined) return <Spin fullscreen />;
   if (desktop && role === "work") return <WorkAutoSetup />;
-  return <UpstreamSetup />;
+  return (
+    <>
+      <UpstreamSetup />
+      <FloatingModeSwitch />
+    </>
+  );
 }

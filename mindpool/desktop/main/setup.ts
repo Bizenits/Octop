@@ -38,21 +38,23 @@ function themeSource(): string | null {
   return candidates.find((dir) => existsSync(join(dir, "theme.json"))) ?? null;
 }
 
-/** Copy the bundled theme into the mode's home when it differs from what is there. */
+/**
+ * Copy the bundled theme into the mode's home when it differs from what is
+ * there. The built index.html names every hashed asset, so it changes with
+ * each build even when theme.json does not.
+ */
 function installTheme(octopHome: string): void {
   const src = themeSource();
   if (!src) return;
   const dest = join(octopHome, "themes", THEME_ID);
-  const want = readText(join(src, "theme.json"));
-  const have = readText(join(dest, "theme.json"));
+  const stamp = `${readText(join(src, "theme.json")) ?? ""}\n${readText(join(src, "dist", "index.html")) ?? ""}`;
   const stampFile = join(dest, ".mindpool-stamp");
-  const stamp = readText(join(src, ".mindpool-stamp")) ?? want;
-  if (want && have === want && readText(stampFile) === stamp) return;
+  if (readText(stampFile) === stamp) return;
   try {
     rmSync(dest, { recursive: true, force: true });
     mkdirSync(join(octopHome, "themes"), { recursive: true });
     cpSync(src, dest, { recursive: true });
-    if (stamp) writeFileSync(stampFile, stamp);
+    writeFileSync(stampFile, stamp);
   } catch (err) {
     console.error("[mindpool] could not install the theme:", err);
   }

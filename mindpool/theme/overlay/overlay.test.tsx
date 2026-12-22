@@ -59,7 +59,7 @@ describe("mindpool items by role", () => {
   it("shows projects first on a work instance", async () => {
     const { mindpoolNavItems, withMindpoolItems } = await import("./sidebarNav");
     const sections = withMindpoolItems(buildNavSections(user), mindpoolNavItems("work", null));
-    expect(sections[0].items.map((i) => i.key).slice(0, 3)).toEqual([
+    expect(sections[0].items.map((i) => i.key).filter((k) => k !== "mindpool-mode").slice(0, 3)).toEqual([
       "mindpool-projects",
       "mindpool-home",
       "mindpool-work",

@@ -160,6 +160,10 @@ const zh = {
     switchTo: "切换到{{mode}}",
     switching: "正在切换，客户端马上重启…",
     desktopOnly: "一键切换只在 Mindpool 桌面客户端里可用。在浏览器里用的话，两个模式是两个地址，分别打开即可。",
+    short: { personal: "个人", work: "工作" },
+    navLabel: { personal: "个人模式", work: "工作模式" },
+    confirmTitle: "切换到{{mode}}？",
+    confirmBody: "客户端会重启进另一个模式，要等几秒。两个模式的数据和对话互不相通。",
   },
   admin: {
     nav: "入网管理",
@@ -406,6 +410,10 @@ const en: typeof zh = {
     switchTo: "Switch to {{mode}}",
     switching: "Switching; the client restarts now…",
     desktopOnly: "One-click switching works in the Mindpool desktop client. In a browser the two modes are two addresses; open each one.",
+    short: { personal: "Me", work: "Work" },
+    navLabel: { personal: "Personal mode", work: "Work mode" },
+    confirmTitle: "Switch to {{mode}}?",
+    confirmBody: "The client restarts into the other mode, which takes a few seconds. The two modes keep data and chats apart.",
   },
   admin: {
     nav: "Enrollment",

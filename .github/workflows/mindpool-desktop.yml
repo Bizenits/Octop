@@ -57,6 +57,9 @@ jobs:
       - name: Build frontend → src/octop/dashboard
         run: make build-frontend
       - name: Build the Mindpool theme (type check, tests, build)
+        env:
+          # Type checking the whole dashboard plus the theme needs more than Node's default heap.
+          NODE_OPTIONS: --max-old-space-size=6144
         run: bash mindpool/theme/scripts/build.sh
       - uses: actions/upload-artifact@v7
         with:

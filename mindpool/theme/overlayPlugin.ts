@@ -37,6 +37,10 @@ export const OVERLAYS: Record<string, string> = {
     THEME_DIR,
     "overlay/Setup.tsx",
   ),
+  [path.join(DASHBOARD_SRC, "pages/Login/index")]: path.join(
+    THEME_DIR,
+    "overlay/Login.tsx",
+  ),
   [path.join(DASHBOARD_SRC, "sw-register")]: path.join(
     THEME_DIR,
     "overlay/sw-register.ts",

@@ -91,7 +91,7 @@ jobs:
           import json, os
           all_plats = [
               {"plat": "linux-amd64", "arch": "amd64", "os": "ubuntu-24.04"},
-              {"plat": "darwin-arm64", "arch": "arm64", "os": "macos-15"},
+              {"plat": "darwin-arm64", "arch": "arm64", "os": "macos-26"},
               {"plat": "darwin-amd64", "arch": "amd64", "os": "macos-15-intel"},
               {"plat": "windows-amd64", "arch": "amd64", "os": "windows-latest"},
           ]

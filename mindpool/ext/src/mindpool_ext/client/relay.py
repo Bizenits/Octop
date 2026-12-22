@@ -20,7 +20,6 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from ..settings import mode_label
 from .runtime import SESSION_HEADER, TICKET_HEADER, ClientRuntime, SessionRefused
 
 logger = logging.getLogger(__name__)
@@ -118,8 +117,6 @@ async def relay_chat(request: Request) -> Response:
         if upstream.status_code >= 400 or not stream:
             raw = await upstream.aread()
             await upstream.aclose()
-            if upstream.status_code == 429 and b"quota_exceeded" in raw:
-                return _error(REFUSED, _quota_message(), "quota_exceeded")
             if upstream.status_code in (401, 403):
                 rt.kick()  # the next sync decides whether the device is locked
             return Response(
@@ -146,10 +143,6 @@ def relay_public_prefix() -> str:
 
 
 __all__: list[Any] = ["router", "relay_public_prefix"]
-
-
-def _quota_message() -> str:
-    return f"今天{mode_label()}的公司模型额度已用完，明天自动恢复；急用请联系管理员调整额度。"
 
 
 def _page() -> str:

@@ -198,12 +198,14 @@ def test_relay_refusals_are_final_and_say_why(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rt, "ticket_for", ticket)
     quota = httpx.MockTransport(
-        lambda _: httpx.Response(429, json={"error": {"code": "quota_exceeded"}})
+        lambda _: httpx.Response(
+            400, json={"error": {"code": "quota_exceeded", "message": "今天的 AI 额度已用完"}}
+        )
     )
     rt._relay_http = httpx.AsyncClient(transport=quota)
     r = _relay_post(rt)
     assert (r.status_code, r.json()["error"]["code"]) == (400, "quota_exceeded")
-    assert "个人模式" in r.json()["error"]["message"] and "额度" in r.json()["error"]["message"]
+    assert r.json()["error"]["message"] == "今天的 AI 额度已用完"
 
     # The model provider's own rate limit is still worth a retry.
     busy = httpx.MockTransport(lambda _: httpx.Response(429, json={"error": {"code": "busy"}}))

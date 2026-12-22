@@ -81,6 +81,7 @@ class ServerRuntime:
         self.releases.ensure_schema()
         self.departments.store.ensure_schema()
         self.minutes.ensure_schema()
+        self.knowledge.ensure_schema()
         self.alerts.ensure_schema()
         self.admin_log.ensure_schema()
         self.knowledge_log.ensure_schema()

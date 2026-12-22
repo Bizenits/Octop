@@ -2,6 +2,16 @@
 
 基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b14 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。正式文档见 [manual/](manual/README.md)（产品概述、安装部署、管理员手册、员工手册、接口参考、安全与隐私、运维、常见问题、开发者指南），版本说明见 [CHANGELOG.md](CHANGELOG.md)，参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)，分批计划见 [ROADMAP.md](ROADMAP.md)。下面按批次记录每批做了什么、怎么验证、默认决定和限制。
 
+## 第十八批：试点准备
+
+公司沉淀可以按意思检索；旧版本数据升级演练（SQLite 和 PostgreSQL）。
+
+试用：`bash mindpool/ext/tests/e2e/up.sh && bash mindpool/ext/tests/e2e/enroll.sh && bash mindpool/ext/tests/e2e/records.sh && bash mindpool/ext/tests/e2e/insight.sh && bash mindpool/ext/tests/e2e/semantic.sh`（假模型兼做向量模型）。升级演练见运维手册第 4 节。
+
+默认决定：按意思检索默认开；只靠意思找到的条目相似度要不低于 0.5，并且和最相近的一条差距不超过 0.15，避免凑数；索引每 10 分钟补一次，每次最多 500 条；检索时发现没建索引的会先补最多 20 条。
+
+限制：效果取决于服务端知识库里配的向量模型，只用假向量模型测过；升级演练只从 1.5.0 起做过，更早的版本没有演练。
+
 ## 第十七批：遗留小项
 
 个人例外和配置来源说明、网关失败率告警、工作模式水印与横幅、画像里的公司知识使用、分身素材挑选、按项目选模型、飞书妙记（员工本人授权）。

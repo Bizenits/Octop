@@ -1,5 +1,11 @@
 /** Strings for the remaining items (batch 17). */
 export const finishZh = {
+  semantic: {
+    label: "按意思检索公司沉淀",
+    hint: "除了按字词，也按意思找已采纳的沉淀（例如问“差旅费怎么报”也能找到“报销流程”）。用的是“知识库”里配置的向量模型；没配或不可用时照旧按字词找。",
+    ready: "已就绪：{{items}} 条已采纳的沉淀中 {{indexed}} 条已建好索引，新采纳的约 10 分钟内补上",
+    notReady: "没有生效：请先在“知识库”里开启知识库功能并配置向量模型",
+  },
   minutes: {
     title: "飞书妙记",
     subtitle: "连接你自己的飞书账号，在工作模式的项目里就能贴妙记链接，把文字稿导入项目文件夹。",
@@ -80,6 +86,12 @@ export const finishZh = {
 };
 
 export const finishEn: typeof finishZh = {
+  semantic: {
+    label: "Match company knowledge by meaning",
+    hint: "Besides words, find adopted knowledge by meaning (asking about travel costs also finds the expense process). Uses the embedding model set up for knowledge bases; without one, words only.",
+    ready: "Ready: {{indexed}} of {{items}} adopted items indexed; new ones are added within about 10 minutes",
+    notReady: "Not in effect: turn on knowledge bases and set an embedding model first",
+  },
   minutes: {
     title: "Feishu Minutes",
     subtitle: "Connect your own Feishu account, then paste a minute's link in a work-mode project to bring its transcript into the folder.",

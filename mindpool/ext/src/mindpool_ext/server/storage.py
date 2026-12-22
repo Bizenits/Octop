@@ -163,6 +163,12 @@ class Storage:
                     found = await asyncio.to_thread(gateway_alert, self.rt, hour)
                     if found:
                         self.rt.alerts.notify(*found)
+                # Every ten minutes, on one instance: embed newly adopted knowledge.
+                if ticks % 10 == 0 and self.rt.cluster.lead("knowledge-vectors", TICK * 12):
+                    try:
+                        await asyncio.to_thread(self.rt.knowledge.index_vectors)
+                    except Exception as exc:  # noqa: BLE001 - try again next round
+                        logger.warning("mindpool knowledge: embedding items failed: %s", exc)
                 ticks += 1
             except asyncio.CancelledError:
                 raise

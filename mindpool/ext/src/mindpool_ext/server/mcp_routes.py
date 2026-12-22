@@ -405,6 +405,7 @@ def _access_view(request: Request) -> dict[str, Any]:
     rt = _rt(request)
     return {
         "settings": rt.knowledge.settings().model_dump(),
+        "semantic": rt.knowledge.semantic_status(),
         "mcp_url": f"{resolve_public_base(request)}{MCP_PATH}",
         "groups": [{"id": d.group_id, "name": d.name} for d in rt.departments.all()],
     }

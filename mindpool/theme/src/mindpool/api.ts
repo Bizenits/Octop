@@ -660,7 +660,9 @@ export interface TwinsView {
 
 /** Where employees can search company knowledge from. */
 export interface KnowledgeAccess {
-  settings: { work_tools: boolean; mcp: boolean };
+  settings: { work_tools: boolean; mcp: boolean; semantic?: boolean; semantic_min?: number };
+  /** Matching adopted knowledge by meaning (batch 18). */
+  semantic?: { ready: boolean; items: number; indexed: number };
   mcp_url: string;
   groups: { id: string; name: string }[];
 }

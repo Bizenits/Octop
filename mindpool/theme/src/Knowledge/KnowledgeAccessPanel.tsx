@@ -33,6 +33,16 @@ export default function KnowledgeAccessPanel() {
         <Form.Item label={t("mindpool.knowledge.workTools")} extra={t("mindpool.knowledge.workToolsHint")}>
           <Switch checked={view.settings.work_tools} onChange={(work_tools) => void save({ work_tools })} />
         </Form.Item>
+        <Form.Item label={t("mindpool.semantic.label")} extra={t("mindpool.semantic.hint")}>
+          <Switch checked={view.settings.semantic ?? true} onChange={(semantic) => void save({ semantic })} />
+          {view.semantic ? (
+            <Typography.Text type="secondary" style={{ marginLeft: 12 }}>
+              {view.semantic.ready
+                ? t("mindpool.semantic.ready", { indexed: view.semantic.indexed, items: view.semantic.items })
+                : t("mindpool.semantic.notReady")}
+            </Typography.Text>
+          ) : null}
+        </Form.Item>
         <Form.Item label={t("mindpool.knowledge.mcp")} extra={t("mindpool.knowledge.mcpHint")}>
           <Switch checked={view.settings.mcp} onChange={(mcp) => void save({ mcp })} />
         </Form.Item>

@@ -14,9 +14,11 @@ from .access import Access
 from .admin_log import AdminLog
 from .alerts import Alerts
 from .audit import Audit
+from .collab import Collab
 from .company_knowledge import CompanyKnowledge
 from .departments import CompanyQuota, Department, Departments, effective_policy
 from .dlp import Dlp
+from .docsources import DocSources
 from .knowledge_log import KnowledgeLog
 from .oauth import OAuthStore
 from .ops import Ops
@@ -52,6 +54,8 @@ class ServerRuntime:
         self.twins = Twins(self)
         self.orgsync = OrgSync(self)
         self.ops = Ops(self)
+        self.collab = Collab(self)
+        self.docsources = DocSources(self)
         self._http: httpx.AsyncClient | None = None
         self._purged_at = 0.0
 
@@ -74,11 +78,15 @@ class ServerRuntime:
         self.spot_checks.ensure_schema()
         self.orgsync.ensure_schema()
         self.ops.ensure_schema()
+        self.collab.ensure_schema()
+        self.docsources.ensure_schema()
         if self.dlp.seed():
             self._announce_check()
         self.analyzer.start()
         self.spot_checks.start()
         self.orgsync.start()
+        self.collab.start()
+        self.docsources.start()
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
 
     async def stop(self) -> None:
@@ -86,6 +94,8 @@ class ServerRuntime:
         await self.spot_checks.stop()
         await self.orgsync.stop()
         await self.ops.stop()
+        await self.collab.stop()
+        await self.docsources.stop()
         await self.twins.stop()
         await self.alerts.stop()
         if self._http is not None:

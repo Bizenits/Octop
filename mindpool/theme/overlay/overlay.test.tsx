@@ -84,6 +84,7 @@ describe("mindpool items by role", () => {
       "mindpool-home",
       "mindpool-records",
       "mindpool-profile",
+      "mindpool-archives",
       "mindpool-devices",
     ]);
     const admin = { role: "admin" } as never;

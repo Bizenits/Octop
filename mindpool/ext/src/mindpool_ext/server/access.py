@@ -135,6 +135,19 @@ ROUTES: dict[str, set[str]] = {
     "GET /skill-submissions/{sid}": {_B},
     "POST /skill-submissions/{sid}/approve": {_B},
     "POST /skill-submissions/{sid}/reject": {_B},
+    "GET /archives": {_A},
+    "GET /archives/{aid}/files/{n}": {_A},
+    "GET /jobs": {_B},
+    "POST /jobs": {_B},
+    "PUT /jobs/{jid}": {_B},
+    "DELETE /jobs/{jid}": {_B},
+    "POST /jobs/{jid}/run": {_B},
+    "GET /jobs/{jid}/runs": {_B},
+    "GET /doc-sources": {_B},
+    "POST /doc-sources": {_B},
+    "PUT /doc-sources/{sid}": {_B},
+    "POST /doc-sources/{sid}/delete": {_B},
+    "POST /doc-sources/{sid}/sync": {_B},
 }
 
 

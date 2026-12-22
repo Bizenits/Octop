@@ -89,6 +89,7 @@ class MindpoolExtension:
         role = self.settings.role
         if role == "server":
             from .server import (
+                collab_routes,
                 compliance_routes,
                 department_routes,
                 gateway,
@@ -122,6 +123,8 @@ class MindpoolExtension:
             app.include_router(org_routes.admin)
             app.include_router(ops_routes.device)
             app.include_router(ops_routes.admin)
+            app.include_router(collab_routes.router)
+            app.include_router(collab_routes.admin)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)

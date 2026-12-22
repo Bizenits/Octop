@@ -14,6 +14,7 @@ from mindpool_ext.client.dlp_notices import DlpNotices
 from mindpool_ext.client.memory_rules import install_memory_confirmation, with_save_approval
 from mindpool_ext.client.records import prepare
 from mindpool_ext.server import (
+    collab_routes,
     compliance_routes,
     department_routes,
     mcp_routes,
@@ -49,6 +50,7 @@ MODULES = (
     releases,
     compliance_routes,
     org_routes,
+    collab_routes,
     ops_routes,
 )
 

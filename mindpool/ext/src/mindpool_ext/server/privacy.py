@@ -39,6 +39,9 @@ DELETED = {
     "knowledge_access": ("mindpool_knowledge_access", ""),
     "dlp_events": ("mindpool_dlp_events", ""),
     "knowledge_not_adopted": ("mindpool_knowledge", " AND status <> 'approved'"),
+    "feedback": ("mindpool_feedback", ""),
+    "skill_submissions": ("mindpool_skill_submissions", ""),
+    "archives": ("mindpool_archives", ""),
 }
 # What stays without the person.
 ANONYMISED = {

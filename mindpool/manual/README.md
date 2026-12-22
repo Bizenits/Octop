@@ -20,4 +20,4 @@ Mindpool 是基于开源项目 Octop（1.0.3b14）改造的企业本地 AI 工�
 | [../CHANGELOG.md](../CHANGELOG.md) | 所有人 | 版本说明 |
 | [../ROADMAP.md](../ROADMAP.md) | 所有人 | 分批计划和进度 |
 
-文档对应的版本：Mindpool 1.8.0（扩展 `mindpool-ext` 0.1.0），2026-12-22。
+文档对应的版本：Mindpool 1.9.0（扩展 `mindpool-ext` 0.1.0），2026-12-22。

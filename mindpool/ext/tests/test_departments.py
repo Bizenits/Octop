@@ -66,6 +66,8 @@ def rt(tmp_path):
     rt.dlp.ensure_schema()
     rt.dlp.seed()
     rt.spot_checks.ensure_schema()
+    rt.ops.ensure_schema()
+    rt.collab.ensure_schema()
     return rt
 
 

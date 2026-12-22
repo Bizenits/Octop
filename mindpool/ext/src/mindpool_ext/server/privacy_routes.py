@@ -76,5 +76,6 @@ async def privacy_erase(
     counts = rt.privacy.erase(
         user_id, rt.user_label(user_id), int(user.id), drop_adopted=body.drop_adopted
     )
+    rt.collab.purge_orphans()  # the archived files of the deleted rows
     note("drop_adopted", body.drop_adopted)
     return {"counts": counts}

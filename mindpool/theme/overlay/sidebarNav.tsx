@@ -2,7 +2,7 @@
  * Overlay of dashboard/src/layouts/sidebarNav.tsx.
  * Puts the Mindpool entries at the top of the sidebar, by role.
  */
-import { ArrowLeftRight, Copy, FolderKanban, Laptop, LayoutDashboard, MonitorSmartphone, ShieldCheck, NotebookText, UserRoundSearch, UsersRound } from "lucide-react";
+import { Archive, ArrowLeftRight, Copy, FolderKanban, Laptop, LayoutDashboard, MonitorSmartphone, ShieldCheck, NotebookText, UserRoundSearch, UsersRound } from "lucide-react";
 import "../src/i18n";
 import type { OctopUser } from "../../../dashboard/src/api/modules/auth";
 import {
@@ -75,6 +75,13 @@ const twinNavItem: NavItem = {
   labelKey: "mindpool.twin.nav",
 };
 
+const archivesNavItem: NavItem = {
+  key: "mindpool-archives",
+  path: "/mindpool/archives",
+  icon: <Archive size={16} strokeWidth={1.8} />,
+  labelKey: "mindpool.collab.nav",
+};
+
 const devicesNavItem: NavItem = {
   key: "mindpool-devices",
   path: "/mindpool/devices",
@@ -112,6 +119,7 @@ export const MINDPOOL_NAV_KEYS = new Set([
   teamNavItem.key,
   twinNavItem.key,
   devicesNavItem.key,
+  archivesNavItem.key,
   modeNavItem.key,
 ]);
 
@@ -131,6 +139,7 @@ export function mindpoolNavItems(
       profileNavItem,
       ...(pages.twin ? [twinNavItem] : []),
       ...(pages.team ? [teamNavItem] : []),
+      archivesNavItem,
       devicesNavItem,
       ...(user?.role === "admin" || pages.admin ? [adminNavItem] : []),
     ];

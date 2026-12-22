@@ -13,6 +13,7 @@ import {
   type Turn,
 } from "../mindpool/api";
 import { OfficeRemoveButton, SchedulePanel, SearchPanel, TimelinePanel } from "./WorkTools";
+import ArchiveButton from "../Collab/ArchiveButton";
 import "../i18n";
 import styles from "./projects.module.less";
 
@@ -45,6 +46,7 @@ export default function RightPanel({
   const [rewind, setRewind] = useState<{ turn: Turn; preview: RewindResult } | null>(null);
   const [overwrite, setOverwrite] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
 
   const open = async (path: string, reveal: boolean) => {
     try {
@@ -93,6 +95,15 @@ export default function RightPanel({
     : false;
 
   const resultsTab = results.length ? (
+    <>
+    <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+      <ArchiveButton
+        projectId={project.project_id}
+        projectName={project.name}
+        paths={picked.filter((p) => results.some((r) => r.path === p))}
+        onDone={() => setPicked([])}
+      />
+    </div>
     <List
       size="small"
       dataSource={results}
@@ -111,7 +122,16 @@ export default function RightPanel({
           ]}
         >
           <List.Item.Meta
-            avatar={<FileText size={16} />}
+            avatar={
+              <Checkbox
+                checked={picked.includes(r.path)}
+                onChange={(e) =>
+                  setPicked((p) => (e.target.checked ? [...p, r.path] : p.filter((x) => x !== r.path)))
+                }
+              >
+                <FileText size={16} />
+              </Checkbox>
+            }
             title={
               <>
                 {r.name} {r.op === "office" ? <Tag color="purple">{t("mindpool.projectTools.officeTag")}</Tag> : null}
@@ -128,6 +148,7 @@ export default function RightPanel({
         </List.Item>
       )}
     />
+    </>
   ) : (
     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("mindpool.projects.noResults")} />
   );

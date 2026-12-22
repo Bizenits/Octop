@@ -824,6 +824,70 @@ async def _attach_feedback(rt: ClientRuntime, turns: list[dict[str, Any]]) -> No
             t["comment"] = m.get("comment") or ""
 
 
+ARCHIVE_FILE_BYTES = 20 * 1024 * 1024
+ARCHIVE_TOTAL_BYTES = 60 * 1024 * 1024
+
+
+class ArchiveBody(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=50)
+    title: str = Field(default="", max_length=200)
+    note: str = Field(default="", max_length=2000)
+    team: bool = False
+
+
+@projects_router.post("/{project_id}/archive", summary="Archive result files on the company server")
+async def project_archive(
+    project_id: str, body: ArchiveBody, request: Request, _: Any = Depends(current_user)
+) -> Any:
+    import base64
+
+    rt = _rt(request)
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    if rt.mode != "work":
+        return JSONResponse(
+            status_code=409, content={"message": "只有工作模式的成果可以归档到公司"}
+        )
+    files, total = [], 0
+    root = Path(p.path).resolve()
+    for rel in dict.fromkeys(body.paths):
+        try:
+            target = resolve_inside(p, rel)
+        except ProjectError as exc:
+            return JSONResponse(status_code=400, content={"message": f"{rel}：{exc.message}"})
+        if not target.is_file():
+            return JSONResponse(status_code=400, content={"message": f"{rel} 不是文件"})
+        size = target.stat().st_size
+        total += size
+        if size > ARCHIVE_FILE_BYTES or total > ARCHIVE_TOTAL_BYTES:
+            return JSONResponse(
+                status_code=413, content={"message": "单个文件不超过 20 MB，一次不超过 60 MB"}
+            )
+        data = await asyncio.to_thread(target.read_bytes)
+        files.append(
+            {
+                "path": target.relative_to(root).as_posix(),
+                "data": base64.b64encode(data).decode("ascii"),
+            }
+        )
+    try:
+        return await rt.server_json(
+            "POST",
+            "/api/mindpool/device/archives",
+            {
+                "title": body.title,
+                "note": body.note,
+                "team": body.team,
+                "project_name": p.name,
+                "files": files,
+            },
+            timeout=120.0,
+        )
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return JSONResponse(status_code=502, content={"message": f"没能归档：{exc}"})
+
+
 class FeedbackBody(BaseModel):
     thread_id: str = Field(min_length=1, max_length=200)
     turn_at: int = Field(ge=0)

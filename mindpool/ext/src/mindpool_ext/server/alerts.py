@@ -221,6 +221,15 @@ class Alerts:
             task.add_done_callback(self._tasks.discard)
         return new
 
+    async def broadcast(self, text: str) -> list[str]:
+        """Send a message to every robot now; returns the errors."""
+        errors = []
+        for r in self.settings().robots:
+            error = await send_robot(self.rt.http(), r, text)
+            if error:
+                errors.append(f"{r.name or r.kind}：{error}")
+        return errors
+
     async def _send(self, aid: str, robots: list[Robot], text: str) -> None:
         results = []
         for r in robots:

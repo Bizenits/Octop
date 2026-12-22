@@ -19,6 +19,9 @@ import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import AccessTab from "../Compliance/AccessTab";
 import OverviewTab from "../Ops/OverviewTab";
+import JobsTab from "../Collab/JobsTab";
+import DocSourcesTab from "../Collab/DocSourcesTab";
+import ArchivesAuditTab from "../Collab/ArchivesAuditTab";
 import FeedbackTab from "../Ops/FeedbackTab";
 import SubmissionsTab from "../Ops/SubmissionsTab";
 import HealthTab from "../Org/HealthTab";
@@ -330,6 +333,8 @@ export default function AdminPage() {
     { key: "catalog", label: t("mindpool.admin.tabs.catalog"), for: ["business"], children: <CatalogTab /> },
     { key: "submissions", label: t("mindpool.ops.submissionsTab"), for: ["business"], children: <SubmissionsTab /> },
     { key: "feedback", label: t("mindpool.ops.feedbackTab"), for: ["business"], children: <FeedbackTab /> },
+    { key: "jobs", label: t("mindpool.collab.jobsTab"), for: ["business"], children: <JobsTab /> },
+    { key: "sources", label: t("mindpool.collab.sourcesTab"), for: ["business"], children: <DocSourcesTab /> },
     { key: "twins", label: t("mindpool.twin.tab"), for: ["business"], children: <TwinsTab /> },
     {
       key: "dlp",
@@ -344,6 +349,7 @@ export default function AdminPage() {
     },
     { key: "audit", label: t("mindpool.compliance.tabs.audit"), for: ["audit"], children: <AuditTab /> },
     { key: "spot", label: t("mindpool.compliance.tabs.spot"), for: ["audit"], children: <SpotChecksTab /> },
+    { key: "archives", label: t("mindpool.collab.archivesTab"), for: ["audit"], children: <ArchivesAuditTab /> },
     { key: "privacy", label: t("mindpool.privacy.tab"), for: ["system"], children: <PrivacyTab /> },
     { key: "releases", label: t("mindpool.admin.tabs.releases"), for: ["system"], children: <ReleasesTab /> },
     {

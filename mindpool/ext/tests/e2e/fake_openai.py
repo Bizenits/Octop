@@ -106,6 +106,78 @@ async def models() -> dict[str, object]:
     return {"object": "list", "data": [{"id": "fake-chat", "object": "model"}]}
 
 
+@app.post("/v1/embeddings")
+async def embeddings(request: Request) -> dict[str, object]:
+    """Bag-of-characters vectors: texts sharing characters come out close."""
+    import hashlib
+    import math
+
+    body = await request.json()
+    inputs = body.get("input")
+    texts = inputs if isinstance(inputs, list) else [inputs]
+    data = []
+    for i, text in enumerate(texts):
+        v = [0.0] * 64
+        for ch in str(text):
+            v[hashlib.md5(ch.encode()).digest()[0] % 64] += 1.0
+        n = math.sqrt(sum(x * x for x in v)) or 1.0
+        data.append({"object": "embedding", "index": i, "embedding": [x / n for x in v]})
+    return {
+        "object": "list",
+        "data": data,
+        "model": body.get("model"),
+        "usage": {"total_tokens": 1},
+    }
+
+
+DAV_ROOT = __import__("pathlib").Path(__import__("os").environ.get("FAKE_DAV_DIR", "/tmp/mp/dav"))
+
+
+@app.api_route("/dav/{path:path}", methods=["PROPFIND", "GET"])
+async def dav(path: str, request: Request):  # type: ignore[no-untyped-def]
+    """A WebDAV folder for the document-source test; user dav, password dav-pass."""
+    import base64
+    from email.utils import formatdate
+    from urllib.parse import quote
+
+    from fastapi.responses import Response
+
+    if (
+        request.headers.get("authorization")
+        != "Basic " + base64.b64encode(b"dav:dav-pass").decode()
+    ):
+        return Response(status_code=401)
+    target = (DAV_ROOT / path).resolve()
+    if not str(target).startswith(str(DAV_ROOT.resolve())) or not target.exists():
+        return Response(status_code=404)
+    if request.method == "GET":
+        return Response(content=target.read_bytes())
+
+    def entry(p) -> str:  # type: ignore[no-untyped-def]
+        rel = p.relative_to(DAV_ROOT).as_posix()
+        href = "/dav/" + quote(rel) + ("/" if p.is_dir() else "")
+        if p == DAV_ROOT:
+            href = "/dav/"
+        kind = "<d:collection/>" if p.is_dir() else ""
+        st = p.stat()
+        return (
+            f"<d:response><d:href>{href}</d:href><d:propstat><d:prop>"
+            f"<d:resourcetype>{kind}</d:resourcetype>"
+            f"<d:getcontentlength>{0 if p.is_dir() else st.st_size}</d:getcontentlength>"
+            f'<d:getetag>"{int(st.st_mtime_ns)}"</d:getetag>'
+            f"<d:getlastmodified>{formatdate(st.st_mtime, usegmt=True)}</d:getlastmodified>"
+            "</d:prop></d:propstat></d:response>"
+        )
+
+    items = [target, *sorted(target.iterdir())] if target.is_dir() else [target]
+    xml = (
+        '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">'
+        + "".join(entry(p) for p in items)
+        + "</d:multistatus>"
+    )
+    return Response(content=xml, status_code=207, media_type="application/xml")
+
+
 @app.get("/seen")
 async def seen() -> list[dict[str, object]]:
     return SEEN

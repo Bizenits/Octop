@@ -6,15 +6,19 @@ name: Mindpool Desktop Package
 # the shell starts through mindpool/desktop/main/entry.ts (personal / work
 # mode). Upstream files are not changed; this mirrors octop-desktop.yml.
 #
-# Runs when a release tag like mindpool-v0.2.0 is pushed (macOS Apple
-# silicon, Windows and Linux), so day-to-day pushes do not rebuild three
-# installers each time. Also runs from the Actions tab (Run workflow) once
-# this file is on the default branch, where you can also bake in the company
-# server address so employees never type it. On a fork, Actions must first be
+# Runs on every push to the mindpool/release branch (and on mindpool-v* tags):
+# builds macOS (Apple silicon), Windows and Linux installers with the version in
+# mindpool/VERSION, then publishes them as the GitHub release mindpool-v<version>
+# with a SHA256SUMS.txt (admins paste a link and its SHA-256 into the company
+# server's Client versions page). Pushing the same version again replaces that
+# release's installers. Also runs from the Actions tab (Run workflow) once this
+# file is on the default branch, where the company server address can be baked
+# in; those manual builds are not published. On a fork, Actions must first be
 # enabled in the repository's Actions tab.
 
 on:
   push:
+    branches: ["mindpool/release"]
     tags: ["mindpool-v*"]
   workflow_dispatch:
     inputs:
@@ -123,7 +127,7 @@ jobs:
         # otherwise mindpool/VERSION). Updates compare against it.
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_NAME}" == mindpool-v* ]]; then VER="${GITHUB_REF_NAME#mindpool-v}"; else VER=$(tr -d '[:space:]' < mindpool/VERSION); fi
+          if [[ "${GITHUB_REF_TYPE}" == tag && "${GITHUB_REF_NAME}" == mindpool-v* ]]; then VER="${GITHUB_REF_NAME#mindpool-v}"; else VER=$(tr -d '[:space:]' < mindpool/VERSION); fi
           echo "OCTOP_VERSION=${VER}" >> "$GITHUB_ENV"
           echo "Mindpool ${VER}"
 
@@ -248,3 +252,33 @@ jobs:
             desktop/src/release/Mindpool-desktop-*.deb
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: Publish the GitHub release
+    needs: [package]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: Mindpool-desktop-*
+          path: dist
+          merge-multiple: true
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE}" == tag && "${GITHUB_REF_NAME}" == mindpool-v* ]]; then VER="${GITHUB_REF_NAME#mindpool-v}"; else VER=$(tr -d '[:space:]' < mindpool/VERSION); fi
+          TAG="mindpool-v${VER}"
+          (cd dist && sha256sum Mindpool-desktop-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          NOTES="Mindpool ${VER}，从 ${GITHUB_SHA::8} 自动构建。安装包没有签名。管理员在公司服务器“入网管理 → 客户端版本”里新建 ${VER}，每个平台填这里的下载地址和 SHA256SUMS.txt 里的值，再发布。"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes "$NOTES"
+          else
+            gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "Mindpool ${VER}" --notes "$NOTES" --prerelease
+          fi

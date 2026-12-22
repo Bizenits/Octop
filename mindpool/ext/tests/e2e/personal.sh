@@ -40,8 +40,7 @@ curl -s "$S/api/mindpool/admin/records" -H "$AH" | j '"   records from personal 
 
 PPOL=$(curl -s $S/api/mindpool/admin/policy/personal -H "$AH" | j 'json.dumps({**d["policy"], "daily_token_quota": 1})')
 curl -s -X PUT $S/api/mindpool/admin/policy/personal -H "$AH" -H 'content-type: application/json' -d "$PPOL" | j '"9 personal quota set:", d["policy"]["daily_token_quota"]'
-$C 'over quota?' >/dev/null 2>&1
-echo "   personal turn refused over quota (HTTP 429): $(grep -c 'relay/v1/chat/completions HTTP/1.1" 429' $ROOT/logs/personal.log) times"
+$C 'over quota?' > $ROOT/quota.out 2>&1; grep -o '额度已用完[^"]*' $ROOT/quota.out | head -1 | sed 's/^/   personal turn: /'
 WH="authorization: Bearer $WT"; WV=$(curl -s $W/api/mindpool/client/status -H "$WH" | j 'd["notice"]["version"]')
 curl -s -X POST $W/api/mindpool/client/consent -H "$WH" -H 'content-type: application/json' -d "{\"version\":$WV}" >/dev/null
 WA=$(cat $ROOT/agent); $PY $E/chat.py $W $WT $WA 'work mode still fine' 2>&1 | grep -c '^END' | sed 's/^/   work-mode turns done (own quota): /'

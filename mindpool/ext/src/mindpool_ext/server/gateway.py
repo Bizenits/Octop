@@ -102,7 +102,10 @@ async def chat_completions(request: Request) -> Response:
             auth.device.user_id, _day_start(rt.timezone()), auth.device.mode
         )
         if used >= policy.daily_token_quota:
-            return _error(429, "daily token quota used up", "quota_exceeded")
+            # 400, not 429 or 403: model clients retry a 429 over and over, and
+            # Octop shows any 401/403 as "check your API key". A 400 reaches the
+            # employee as "模型调用失败：<this message>".
+            return _error(400, "今天的 AI 额度已用完，明天零点后自动恢复", "quota_exceeded")
 
     provider = next((p for p in rows if p.name == route["provider"]), None)
     if provider is None or not provider.api_key:

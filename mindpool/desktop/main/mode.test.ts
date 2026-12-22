@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   modeEnv,
@@ -43,7 +44,7 @@ test("presets and saved modes ignore junk", () => {
 
 test("work mode gets its own home and role; personal mode drops them", () => {
   const work = modeEnv("work", { home: "/home/a", env: {}, preset: { server_url: "https://ai.example.com" } });
-  assert.equal(work.OCTOP_HOME, "/home/a/.octop-work");
+  assert.equal(work.OCTOP_HOME, join("/home/a", ".octop-work"));
   assert.equal(work.MINDPOOL_ROLE, "work");
   assert.equal(work.MINDPOOL_SERVER_URL, "https://ai.example.com");
   assert.equal(work.OCTOP_THEME, "mindpool-workbench");

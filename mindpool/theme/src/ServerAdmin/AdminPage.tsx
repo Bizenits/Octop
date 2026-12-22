@@ -16,8 +16,11 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
+import RecordsView from "../WorkRecords/RecordsView";
 import {
   serverApi,
+  type ConsentRow,
+  type RecordView,
   type Device,
   type PolicyView,
   type SessionRow,
@@ -44,25 +47,33 @@ export default function AdminPage() {
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [days, setDays] = useState(7);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [views, setViews] = useState<RecordView[]>([]);
+  const [consents, setConsents] = useState<ConsentRow[]>([]);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
 
   const load = useCallback(async () => {
     try {
-      const [d, p, u, s] = await Promise.all([
+      const [d, p, u, s, v, c] = await Promise.all([
         serverApi.devices(),
         serverApi.policy(),
         serverApi.usage(days),
         serverApi.sessions(),
+        serverApi.recordViews(),
+        serverApi.consents(),
       ]);
       setDevices(d);
       setPolicy(p);
       setUsage(u.rows);
       setSessions(s);
+      setViews(v);
+      setConsents(c);
       form.setFieldsValue({
         ...p.policy,
         models: p.policy.models.map(modelKey),
         approval_tools: p.policy.approval_tools.join(", "),
+        redact_patterns: (p.policy.redact_patterns ?? []).join("\n"),
+        ask_again: false,
       });
     } catch (err) {
       message.error(errorText(err));
@@ -95,6 +106,15 @@ export default function AdminPage() {
       default_model: v.default_model ?? "",
       daily_token_quota: v.daily_token_quota ?? 0,
       record_level: v.record_level,
+      retention_days: v.retention_days ?? 365,
+      redact_patterns: String(v.redact_patterns ?? "")
+        .split("\n")
+        .map((x) => x.trim())
+        .filter(Boolean),
+      notice_text: v.notice_text ?? "",
+      // "Ask again" makes everyone confirm again; the server also does this when
+      // the notice text or the record level changes.
+      notice_version: (policy.policy.notice_version ?? 1) + (v.ask_again ? 1 : 0),
       refresh_seconds: v.refresh_seconds ?? 300,
       min_client_version: v.min_client_version ?? "0.1.0",
       lock_model_settings: !!v.lock_model_settings,
@@ -170,8 +190,20 @@ export default function AdminPage() {
       </Form.Item>
       <Form.Item name="record_level" label={t("mindpool.work.recordLevel")}>
         <Select
-          options={["metadata", "summary"].map((v) => ({ value: v, label: t(`mindpool.work.record.${v}`) }))}
+          options={["metadata", "summary", "full"].map((v) => ({ value: v, label: t(`mindpool.work.record.${v}`) }))}
         />
+      </Form.Item>
+      <Form.Item name="retention_days" label={t("mindpool.admin.retention")} extra={t("mindpool.admin.retentionHint")}>
+        <InputNumber min={0} max={3650} style={{ width: 200 }} />
+      </Form.Item>
+      <Form.Item name="redact_patterns" label={t("mindpool.admin.redact")} extra={t("mindpool.admin.redactHint")}>
+        <Input.TextArea rows={3} style={{ fontFamily: "monospace" }} />
+      </Form.Item>
+      <Form.Item name="notice_text" label={t("mindpool.admin.notice")} extra={t("mindpool.admin.noticeHint")}>
+        <Input.TextArea rows={5} />
+      </Form.Item>
+      <Form.Item name="ask_again" label={t("mindpool.admin.askAgain")} valuePropName="checked">
+        <Switch />
       </Form.Item>
       <Form.Item name="approval_tools" label={t("mindpool.admin.approvalTools")} extra={t("mindpool.admin.approvalHint")}>
         <Input />
@@ -233,6 +265,48 @@ export default function AdminPage() {
     />
   );
 
+  const people = Array.from(
+    new Map(devices.map((d) => [d.user_id, d.user_label ?? `#${d.user_id}`])).entries(),
+  ).map(([id, label]) => ({ id, label }));
+
+  const auditTab = (
+    <>
+      <h4>{t("mindpool.admin.viewsTitle")}</h4>
+      <Table<RecordView>
+        rowKey="id"
+        size="small"
+        dataSource={views}
+        pagination={{ pageSize: 20 }}
+        columns={[
+          { title: t("mindpool.records.time"), dataIndex: "ts", render: ts },
+          { title: t("mindpool.admin.viewer"), dataIndex: "viewer_label" },
+          {
+            title: t("mindpool.admin.whose"),
+            dataIndex: "owner_label",
+            render: (v: string) => v || t("mindpool.records.allPeople"),
+          },
+          {
+            title: t("mindpool.admin.action"),
+            dataIndex: "action",
+            render: (v: string) => t(`mindpool.admin.viewAction.${v}`, { defaultValue: v }),
+          },
+        ]}
+      />
+      <h4 style={{ marginTop: 24 }}>{t("mindpool.admin.consentsTitle")}</h4>
+      <Table<ConsentRow>
+        rowKey="id"
+        size="small"
+        dataSource={consents}
+        pagination={{ pageSize: 20 }}
+        columns={[
+          { title: t("mindpool.records.time"), dataIndex: "ts", render: ts },
+          { title: t("mindpool.admin.user"), dataIndex: "user_label" },
+          { title: t("mindpool.admin.noticeVersion"), dataIndex: "version" },
+        ]}
+      />
+    </>
+  );
+
   return (
     <PageShell title={t("mindpool.admin.title")} subtitle={t("mindpool.admin.subtitle")}>
       <Tabs
@@ -241,6 +315,12 @@ export default function AdminPage() {
           { key: "policy", label: t("mindpool.admin.tabs.policy"), children: policyTab },
           { key: "usage", label: t("mindpool.admin.tabs.usage"), children: usageTab },
           { key: "sessions", label: t("mindpool.admin.tabs.sessions"), children: sessionsTab },
+          {
+            key: "records",
+            label: t("mindpool.admin.tabs.records"),
+            children: <RecordsView admin users={people} />,
+          },
+          { key: "audit", label: t("mindpool.admin.tabs.audit"), children: auditTab },
         ]}
       />
     </PageShell>

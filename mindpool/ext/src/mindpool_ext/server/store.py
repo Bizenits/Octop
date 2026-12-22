@@ -92,6 +92,46 @@ SCHEMA = (
     )""",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_events_ts ON mindpool_events(ts)",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_events_user ON mindpool_events(user_id, ts)",
+    # One row per AI turn in work mode (see records_shape.py). body holds the
+    # shaped record as JSON; the other columns are for listing and search.
+    """CREATE TABLE IF NOT EXISTS mindpool_records (
+        id            TEXT PRIMARY KEY,
+        ts            BIGINT NOT NULL,
+        received_at   BIGINT NOT NULL,
+        user_id       BIGINT NOT NULL,
+        device_id     TEXT NOT NULL,
+        level         TEXT NOT NULL,
+        project_alias TEXT NOT NULL DEFAULT '',
+        project_name  TEXT NOT NULL DEFAULT '',
+        title         TEXT NOT NULL DEFAULT '',
+        question      TEXT NOT NULL DEFAULT '',
+        model         TEXT NOT NULL DEFAULT '',
+        outcome       TEXT NOT NULL DEFAULT '',
+        tokens        BIGINT NOT NULL DEFAULT 0,
+        file_count    BIGINT NOT NULL DEFAULT 0,
+        tool_count    BIGINT NOT NULL DEFAULT 0,
+        body          TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_records_user ON mindpool_records(user_id, ts)",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_records_ts ON mindpool_records(ts)",
+    # Who looked at whose work records, and when.
+    """CREATE TABLE IF NOT EXISTS mindpool_record_views (
+        id        TEXT PRIMARY KEY,
+        ts        BIGINT NOT NULL,
+        viewer_id BIGINT NOT NULL,
+        owner_id  BIGINT NOT NULL,
+        record_id TEXT NOT NULL DEFAULT '',
+        action    TEXT NOT NULL
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_record_views_ts ON mindpool_record_views(ts)",
+    # Each time an employee confirms the work-record notice on a device.
+    """CREATE TABLE IF NOT EXISTS mindpool_consents (
+        id        TEXT PRIMARY KEY,
+        ts        BIGINT NOT NULL,
+        user_id   BIGINT NOT NULL,
+        device_id TEXT NOT NULL,
+        version   BIGINT NOT NULL
+    )""",
 )
 
 ENROLL_TTL_SECONDS = 600
@@ -569,3 +609,126 @@ class MindpoolStore:
             d["payload"] = json.loads(d["payload"] or "{}")
             out.append(d)
         return out
+
+    # ── Work records ──────────────────────────────────────────────────────
+
+    def add_records(self, *, user_id: int, device_id: str, records: list[dict[str, Any]]) -> int:
+        """Store shaped records keyed by ``device_id:record_id``; a resend replaces the row."""
+        ts = now()
+        added = 0
+        with self._db.transaction() as conn:
+            for rec in records:
+                rid = f"{device_id}:{rec['record_id']}"
+                project = rec.get("project") or {}
+                tokens = int(rec.get("input_tokens") or 0) + int(rec.get("output_tokens") or 0)
+                conn.execute("DELETE FROM mindpool_records WHERE id = ?", (rid,))
+                conn.execute(
+                    "INSERT INTO mindpool_records(id, ts, received_at, user_id, device_id, level, "
+                    "project_alias, project_name, title, question, model, outcome, tokens, "
+                    "file_count, tool_count, body) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        rid,
+                        int(rec.get("ts") or ts),
+                        ts,
+                        user_id,
+                        device_id,
+                        str(rec.get("level") or "metadata"),
+                        str(project.get("alias") or "")[:40],
+                        str(project.get("name") or "")[:200],
+                        str(rec.get("title") or "")[:200],
+                        str(rec.get("question") or "")[:500],
+                        str(rec.get("model") or "")[:120],
+                        str(rec.get("outcome") or "")[:20],
+                        tokens,
+                        int(rec.get("file_count") or 0),
+                        int(rec.get("tool_count") or 0),
+                        json.dumps(rec, ensure_ascii=False),
+                    ),
+                )
+                added += 1
+        return added
+
+    def list_records(
+        self,
+        *,
+        user_id: int | None = None,
+        project: str = "",
+        q: str = "",
+        since: int = 0,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT id, ts, user_id, device_id, level, project_alias, project_name, title, "
+            "question, model, outcome, tokens, file_count, tool_count FROM mindpool_records "
+            "WHERE ts >= ?"
+        )
+        params: list[Any] = [since]
+        if user_id is not None:
+            sql += " AND user_id = ?"
+            params.append(user_id)
+        if project:
+            sql += " AND (project_alias = ? OR project_name = ?)"
+            params += [project, project]
+        if q:
+            like = f"%{q}%"
+            sql += " AND (title LIKE ? OR question LIKE ? OR body LIKE ?)"
+            params += [like, like, like]
+        sql += " ORDER BY ts DESC LIMIT ? OFFSET ?"
+        params += [limit, offset]
+        with self._db.connect() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        return [_row(r) for r in rows]
+
+    def get_record(self, rid: str) -> dict[str, Any] | None:
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT id, ts, user_id, device_id, body FROM mindpool_records WHERE id = ?",
+                (rid,),
+            ).fetchone()
+        if r is None:
+            return None
+        d = _row(r)
+        body = json.loads(d.pop("body") or "{}")
+        return {**body, "id": d["id"], "user_id": int(d["user_id"]), "device_id": d["device_id"]}
+
+    def log_record_view(
+        self, *, viewer_id: int, owner_id: int, record_id: str, action: str
+    ) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO mindpool_record_views(id, ts, viewer_id, owner_id, record_id, action) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (new_ulid(), now(), viewer_id, owner_id, record_id, action),
+            )
+
+    def list_record_views(self, limit: int = 100) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mindpool_record_views ORDER BY ts DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [_row(r) for r in rows]
+
+    def purge_records(self, older_than_days: int) -> int:
+        if older_than_days <= 0:
+            return 0
+        cutoff = now() - older_than_days * 86400
+        with self._db.transaction() as conn:
+            cur = conn.execute("DELETE FROM mindpool_records WHERE ts < ?", (cutoff,))
+            return max(int(getattr(cur, "rowcount", 0) or 0), 0)
+
+    def add_consent(self, *, user_id: int, device_id: str, version: int) -> None:
+        with self._db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO mindpool_consents(id, ts, user_id, device_id, version) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (new_ulid(), now(), user_id, device_id, version),
+            )
+
+    def list_consents(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mindpool_consents ORDER BY ts DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [_row(r) for r in rows]

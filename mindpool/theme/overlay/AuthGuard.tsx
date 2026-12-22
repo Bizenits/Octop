@@ -9,6 +9,7 @@
 import UpstreamAuthGuard from "../../../dashboard/src/components/AuthGuard.tsx";
 import ReturnToGate from "../src/ModeSwitch/ReturnToGate";
 import { rememberReturnTo } from "../src/mindpool/returnTo";
+import NoticeGate from "../src/WorkRecords/NoticeGate";
 
 let checked = false;
 
@@ -19,7 +20,10 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
   }
   return (
     <UpstreamAuthGuard>
-      <ReturnToGate>{children}</ReturnToGate>
+      <ReturnToGate>
+        {children}
+        <NoticeGate />
+      </ReturnToGate>
     </UpstreamAuthGuard>
   );
 }

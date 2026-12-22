@@ -2,7 +2,7 @@
  * Overlay of dashboard/src/layouts/sidebarNav.tsx.
  * Puts the Mindpool entries at the top of the sidebar, by role.
  */
-import { ArrowLeftRight, FolderKanban, LayoutDashboard, MonitorSmartphone, ShieldCheck } from "lucide-react";
+import { ArrowLeftRight, FolderKanban, LayoutDashboard, MonitorSmartphone, ShieldCheck, NotebookText } from "lucide-react";
 import "../src/i18n";
 import type { OctopUser } from "../../../dashboard/src/api/modules/auth";
 import {
@@ -46,6 +46,13 @@ const adminNavItem: NavItem = {
   labelKey: "mindpool.nav.admin",
 };
 
+const recordsNavItem: NavItem = {
+  key: "mindpool-records",
+  path: "/mindpool/records",
+  icon: <NotebookText size={16} strokeWidth={1.8} />,
+  labelKey: "mindpool.nav.records",
+};
+
 const modeNavItem: NavItem = {
   key: "mindpool-mode",
   path: "/mindpool/mode",
@@ -68,6 +75,7 @@ export const MINDPOOL_NAV_KEYS = new Set([
   projectsNavItem.key,
   workNavItem.key,
   adminNavItem.key,
+  recordsNavItem.key,
   modeNavItem.key,
 ]);
 
@@ -79,7 +87,9 @@ export function mindpoolNavItems(
   const mode = desktop ? [modeToggleItem()] : [];
   if (role === "work") return [...mode, projectsNavItem, workbenchNavItem, workNavItem];
   if (role === "server")
-    return user?.role === "admin" ? [workbenchNavItem, adminNavItem] : [workbenchNavItem];
+    return user?.role === "admin"
+      ? [workbenchNavItem, recordsNavItem, adminNavItem]
+      : [workbenchNavItem, recordsNavItem];
   return [...mode, workbenchNavItem];
 }
 

@@ -33,6 +33,7 @@ const ProjectsPage = lazy(() => import("../src/Projects"));
 const WorkModePage = lazy(() => import("../src/WorkMode"));
 const AdminPage = lazy(() => import("../src/ServerAdmin/AdminPage"));
 const EnrollPage = lazy(() => import("../src/ServerAdmin/EnrollPage"));
+const MyRecordsPage = lazy(() => import("../src/WorkRecords/MyRecordsPage"));
 const ModeSwitchPage = lazy(() => import("../src/ModeSwitch"));
 
 refreshRole();
@@ -61,6 +62,7 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/mindpool/work", element: <WorkModePage /> },
   { path: "/mindpool/admin", element: <AdminPage /> },
   { path: "/mindpool/enroll", element: <EnrollPage /> },
+  { path: "/mindpool/records", element: <MyRecordsPage /> },
   { path: "/mindpool/mode", element: <ModeSwitchPage /> },
   ...upstreamRouteConfigs.map((rc) =>
     rc.path === "/"

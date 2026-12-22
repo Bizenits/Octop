@@ -37,6 +37,13 @@ class ClientState:
     pending: dict[str, Any] = field(default_factory=dict)
     usage_cursor: int = 0
     events_sent: int = 0
+    # Work records: last thread_messages row turned into a record, and how many
+    # the server has. -1 = not started (set on first consent, so turns from
+    # before the employee confirmed the notice are never uploaded).
+    records_cursor: int = -1
+    records_sent: int = 0
+    # Version of the work-record notice the employee confirmed on this computer.
+    notice_confirmed: int = 0
     # Key the local gateway provider uses to reach this instance's relay.
     relay_secret: str = ""
     # Conversation (thread) id → registered work session and its call ticket.
@@ -45,6 +52,16 @@ class ClientState:
     @property
     def locked(self) -> bool:
         return self.status in ("locked", "upgrade_required")
+
+    @property
+    def notice_version(self) -> int:
+        notice = (self.bundle or {}).get("notice") or {}
+        return int(notice.get("version") or 0)
+
+    @property
+    def notice_pending(self) -> bool:
+        """The company asks for a confirmation this computer has not given yet."""
+        return bool(self.device_token) and self.notice_version > self.notice_confirmed
 
 
 def state_path() -> Path:
@@ -113,6 +130,15 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
         }
         if bundle
         else None,
+        "notice": {
+            "version": state.notice_version,
+            "text": str(((bundle.get("notice") or {}).get("text")) or ""),
+            "confirmed": state.notice_confirmed,
+            "pending": state.notice_pending,
+        }
+        if bundle
+        else None,
+        "records_sent": state.records_sent,
         "last_sync_at": state.last_sync_at,
         "last_error": state.last_error,
         "events_sent": state.events_sent,

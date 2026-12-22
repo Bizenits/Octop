@@ -72,6 +72,8 @@ async def relay_chat(request: Request) -> Response:
     rt = _rt(request)
     if (err := _check(request, rt)) is not None:
         return err
+    if rt.state.notice_pending:
+        return _error(428, "请先在“工作模式”页阅读并确认工作记录说明", "notice_pending")
     body = await request.body()
     conversation = request.headers.get(SESSION_HEADER, "").strip()
     try:

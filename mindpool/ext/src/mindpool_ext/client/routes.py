@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -108,6 +109,22 @@ async def sso_callback(request: Request, code: str = "", confirm: str = "") -> A
         body="这次登录已失效或不是从这台电脑发起的。回到 Mindpool，再点一次“用公司账号登录”。",
     )
     return HTMLResponse(page, status_code=400)
+
+
+class ConsentBody(BaseModel):
+    version: int = Field(ge=1)
+
+
+@router.post("/consent", summary="Confirm the company's work-record notice")
+async def consent(body: ConsentBody, request: Request, _: Any = Depends(current_user)) -> Any:
+    rt = _rt(request)
+    if body.version != rt.state.notice_version:
+        return JSONResponse(status_code=409, content={"message": "说明已更新，请刷新页面后再确认"})
+    try:
+        await rt.confirm_notice(body.version)
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return JSONResponse(status_code=502, content={"message": f"没能确认：{exc}"})
+    return rt.view()
 
 
 @router.post("/sync", summary="Fetch the work policy now")
@@ -344,7 +361,7 @@ async def delete_project(
     return {"removed": True}
 
 
-def _checkpoint_root(p: Project, registry: Any) -> Path | None:
+def checkpoint_root(p: Project, registry: Any) -> Path | None:
     try:
         cfg = registry.get_config(p.agent_id)
     except Exception:
@@ -357,7 +374,7 @@ def _checkpoint_root(p: Project, registry: Any) -> Path | None:
 
 def _read_turns(p: Project, registry: Any) -> list[dict[str, Any]]:
     """Every checkpointed turn of a project, newest first, from upstream checkpoint files."""
-    root = _checkpoint_root(p, registry)
+    root = checkpoint_root(p, registry)
     turns: list[dict[str, Any]] = []
     if root is None or not root.is_dir():
         return turns

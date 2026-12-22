@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import httpx
@@ -16,6 +17,7 @@ class ServerRuntime:
         self.server = server
         self.store = MindpoolStore(server.services.db)
         self._http: httpx.AsyncClient | None = None
+        self._purged_at = 0.0
 
     @staticmethod
     def of(request: Request) -> ServerRuntime:
@@ -39,6 +41,15 @@ class ServerRuntime:
     def policy(self) -> tuple[WorkPolicy, int]:
         body, version = self.store.get_policy()
         return (WorkPolicy.model_validate(body) if body else WorkPolicy()), version
+
+    def maybe_purge_records(self) -> None:
+        """Apply the retention setting, at most once an hour."""
+        t = time.time()
+        if t - self._purged_at < 3600:
+            return
+        self._purged_at = t
+        policy, _ = self.policy()
+        self.store.purge_records(policy.retention_days)
 
     def provider_rows(self) -> list[Any]:
         rows: list[Any] = self.server.services.provider_repo.list_all()

@@ -41,6 +41,9 @@ export interface ClientStatus {
     record_level: string;
     lock_model_settings: boolean;
   } | null;
+  /** What the company records in work mode; AI stays off until it is confirmed. */
+  notice?: { version: number; text: string; confirmed: number; pending: boolean } | null;
+  records_sent?: number;
   last_sync_at: number;
   last_error: string;
   events_sent: number;
@@ -112,6 +115,8 @@ export const workApi = {
       json({ sso: opts.sso ?? true, open_browser: opts.open_browser ?? false }),
     ),
   sync: () => request<ClientStatus>("/mindpool/client/sync", { method: "POST" }),
+  consent: (version: number) =>
+    request<ClientStatus>("/mindpool/client/consent", json({ version })),
   setServer: (server_url: string) =>
     request<ClientStatus>("/mindpool/client/server", {
       ...json({ server_url }),
@@ -175,7 +180,11 @@ export interface WorkPolicy {
   models: { id: string; provider: string; model: string; name?: string | null }[];
   default_model: string;
   daily_token_quota: number;
-  record_level: "metadata" | "summary";
+  record_level: RecordLevel;
+  retention_days: number;
+  redact_patterns: string[];
+  notice_version: number;
+  notice_text: string;
   refresh_seconds: number;
   min_client_version: string;
   lock_model_settings: boolean;
@@ -213,7 +222,104 @@ export interface SessionRow {
   total_tokens: number;
 }
 
+export type RecordLevel = "metadata" | "summary" | "full";
+
+export interface WorkRecordRow {
+  id: string;
+  ts: number;
+  user_id: number;
+  user_label?: string;
+  device_id: string;
+  level: RecordLevel;
+  project_alias: string;
+  project_name: string;
+  title: string;
+  question: string;
+  model: string;
+  outcome: string;
+  tokens: number;
+  file_count: number;
+  tool_count: number;
+}
+
+export interface WorkRecordFile {
+  path: string;
+  op: FileOp;
+  size?: number;
+  kind?: string;
+  content?: string;
+  diff?: string;
+}
+
+export interface WorkRecord {
+  id: string;
+  record_id: string;
+  ts: number;
+  user_id: number;
+  user_label?: string;
+  level: RecordLevel;
+  thread_id?: string;
+  title?: string;
+  project: { alias: string; name?: string };
+  question?: string;
+  answer?: string;
+  reasoning?: string;
+  tools?: { name: string; status: string; args?: string; result?: string }[];
+  files?: WorkRecordFile[];
+  model?: string;
+  input_tokens?: number;
+  output_tokens?: number;
+  duration_ms?: number;
+  outcome?: string;
+  redactions?: number;
+  tool_count: number;
+  file_count: number;
+}
+
+export interface RecordQuery {
+  user_id?: number;
+  project?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RecordView {
+  id: string;
+  ts: number;
+  viewer_id: number;
+  viewer_label: string;
+  owner_id: number;
+  owner_label: string;
+  record_id: string;
+  action: "list" | "open";
+}
+
+export interface ConsentRow {
+  id: string;
+  ts: number;
+  user_id: number;
+  user_label: string;
+  device_id: string;
+  version: number;
+}
+
+function query(q: RecordQuery): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) {
+    if (v !== undefined && v !== "" && v !== null) p.set(k, String(v));
+  }
+  const s = p.toString();
+  return s ? `?${s}` : "";
+}
+
 export const serverApi = {
+  myRecords: (q: RecordQuery = {}) => request<WorkRecordRow[]>(`/mindpool/me/records${query(q)}`),
+  myRecord: (id: string) => request<WorkRecord>(`/mindpool/me/records/${enc(id)}`),
+  records: (q: RecordQuery = {}) => request<WorkRecordRow[]>(`/mindpool/admin/records${query(q)}`),
+  record: (id: string) => request<WorkRecord>(`/mindpool/admin/records/${enc(id)}`),
+  recordViews: () => request<RecordView[]>("/mindpool/admin/record-views"),
+  consents: () => request<ConsentRow[]>("/mindpool/admin/consents"),
   lookup: (code: string) => request<EnrollLookup>(`/mindpool/enroll/lookup?code=${enc(code)}`),
   decide: (user_code: string, approve: boolean) =>
     request<{ status: string; redirect?: string }>(

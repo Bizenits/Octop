@@ -14,6 +14,7 @@ from octop.api.deps import current_user, require_admin
 from octop.infra.errors import ErrorCode, OctopError
 
 from .. import __version__
+from ..records_shape import Redactor, shape_record
 from .auth import DeviceAuthError, authenticate_device
 from .policy import WorkPolicy, build_bundle, resolve_routes, server_chat_models
 from .runtime import ServerRuntime
@@ -22,6 +23,7 @@ from .store import ENROLL_TTL_SECONDS, now
 GATEWAY_PATH = "/api/mindpool/gw/v1"
 POLL_INTERVAL_SECONDS = 5
 MAX_EVENTS_PER_CALL = 500
+MAX_RECORDS_PER_CALL = 100
 
 router = APIRouter(prefix="/api/mindpool", tags=["mindpool"])
 
@@ -236,6 +238,86 @@ async def device_register_session(body: SessionBody, request: Request) -> Any:
     return {"ticket": ticket, "expires_at": expires_at}
 
 
+class DeviceRecordsBody(BaseModel):
+    records: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_RECORDS_PER_CALL)
+
+
+@router.post("/device/records", summary="Upload work records (one per AI turn)")
+async def device_records(body: DeviceRecordsBody, request: Request) -> Any:
+    rt = _rt(request)
+    try:
+        auth = authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _device_error(exc)
+    policy, _ = rt.policy()
+    redactor = Redactor(policy.redact_patterns)
+    shaped = []
+    for raw in body.records:
+        rid = str(raw.get("record_id") or "")
+        if not rid or len(rid) > 80:
+            continue
+        # Shape again here: the policy may have changed since the device built it,
+        # and a device must never store more than the company allows.
+        rec = shape_record(raw, policy.record_level)
+        rec["record_id"] = rid
+        rec["ts"] = int(raw.get("ts") or now())
+        shaped.append(redactor.record(rec))
+    added = rt.store.add_records(
+        user_id=auth.device.user_id, device_id=auth.device.device_id, records=shaped
+    )
+    rt.maybe_purge_records()
+    return {"accepted": len(body.records), "added": added}
+
+
+class ConsentBody(BaseModel):
+    version: int = Field(ge=1)
+
+
+@router.post("/device/consent", summary="Record that the employee confirmed the notice")
+async def device_consent(body: ConsentBody, request: Request) -> Any:
+    rt = _rt(request)
+    try:
+        auth = authenticate_device(request, rt)
+    except DeviceAuthError as exc:
+        return _device_error(exc)
+    rt.store.add_consent(
+        user_id=auth.device.user_id, device_id=auth.device.device_id, version=body.version
+    )
+    return {"ok": True}
+
+
+# ── The signed-in user's own work records ────────────────────────────────────
+
+
+def _page(limit: int, offset: int) -> tuple[int, int]:
+    return max(1, min(limit, 200)), max(0, offset)
+
+
+@router.get("/me/records", summary="My work records, newest first")
+async def my_records(
+    request: Request,
+    project: str = "",
+    q: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    user: Any = Depends(current_user),
+) -> list[dict[str, Any]]:
+    lim, off = _page(limit, offset)
+    return _rt(request).store.list_records(
+        user_id=int(user.id), project=project, q=q, limit=lim, offset=off
+    )
+
+
+@router.get("/me/records/{record_id:path}", summary="One of my work records")
+async def my_record(
+    record_id: str, request: Request, user: Any = Depends(current_user)
+) -> dict[str, Any]:
+    rec = _rt(request).store.get_record(record_id)
+    if rec is None or rec["user_id"] != int(user.id):
+        raise OctopError(ErrorCode.NOT_FOUND, "record not found", status=404)
+    return rec
+
+
 # ── The signed-in user's own devices ─────────────────────────────────────────
 
 
@@ -300,7 +382,14 @@ async def admin_get_policy(request: Request, _: Any = Depends(require_admin())) 
 async def admin_put_policy(
     body: WorkPolicy, request: Request, user: Any = Depends(require_admin())
 ) -> dict[str, Any]:
-    version = _rt(request).store.put_policy(body.model_dump(), user.id)
+    rt = _rt(request)
+    old, _ = rt.policy()
+    # Employees confirm again whenever what is recorded or what they were told changes.
+    if (
+        body.record_level != old.record_level or body.notice_text != old.notice_text
+    ) and body.notice_version <= old.notice_version:
+        body.notice_version = old.notice_version + 1
+    version = rt.store.put_policy(body.model_dump(), user.id)
     return {"version": version, "policy": body.model_dump()}
 
 
@@ -348,3 +437,67 @@ async def admin_events(
             labels[uid] = rt.user_label(uid)
         e["user_label"] = labels[uid]
     return events
+
+
+@admin.get("/records", summary="Work records of everyone (or one person)")
+async def admin_records(
+    request: Request,
+    user_id: int | None = None,
+    project: str = "",
+    q: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    viewer: Any = Depends(require_admin()),
+) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    rt.maybe_purge_records()
+    lim, off = _page(limit, offset)
+    rows = rt.store.list_records(user_id=user_id, project=project, q=q, limit=lim, offset=off)
+    rt.store.log_record_view(
+        viewer_id=int(viewer.id), owner_id=user_id or 0, record_id="", action="list"
+    )
+    labels: dict[int, str] = {}
+    for r in rows:
+        uid = int(r["user_id"])
+        if uid not in labels:
+            labels[uid] = rt.user_label(uid)
+        r["user_label"] = labels[uid]
+    return rows
+
+
+@admin.get("/records/{record_id:path}", summary="One work record (the view is logged)")
+async def admin_record(
+    record_id: str, request: Request, viewer: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    rec = rt.store.get_record(record_id)
+    if rec is None:
+        raise OctopError(ErrorCode.NOT_FOUND, "record not found", status=404)
+    rt.store.log_record_view(
+        viewer_id=int(viewer.id), owner_id=rec["user_id"], record_id=record_id, action="open"
+    )
+    rec["user_label"] = rt.user_label(rec["user_id"])
+    return rec
+
+
+@admin.get("/record-views", summary="Who looked at work records")
+async def admin_record_views(
+    request: Request, limit: int = 100, _: Any = Depends(require_admin())
+) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    rows = rt.store.list_record_views(limit=max(1, min(limit, 500)))
+    for r in rows:
+        r["viewer_label"] = rt.user_label(int(r["viewer_id"]))
+        r["owner_label"] = rt.user_label(int(r["owner_id"])) if int(r["owner_id"]) else ""
+    return rows
+
+
+@admin.get("/consents", summary="Who confirmed the work-record notice, and which version")
+async def admin_consents(
+    request: Request, limit: int = 200, _: Any = Depends(require_admin())
+) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    rows = rt.store.list_consents(limit=max(1, min(limit, 1000)))
+    for r in rows:
+        r["user_label"] = rt.user_label(int(r["user_id"]))
+    return rows

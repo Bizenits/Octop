@@ -17,6 +17,7 @@ import httpx
 from .. import __version__
 from ..settings import load_settings
 from .projects import load_projects
+from .records import RecordQueue, TurnReader, prepare
 from .state import ClientState, load_state, public_view, save_state
 
 logger = logging.getLogger(__name__)
@@ -48,6 +49,8 @@ class ClientRuntime:
         self._relay_http: httpx.AsyncClient | None = None
         self._last_bundle_at = 0.0
         self._last_telemetry_at = 0.0
+        self._queue: RecordQueue | None = None
+        self._reader: TurnReader | None = None
 
     # ── lifecycle ─────────────────────────────────────────────────────────
 
@@ -440,7 +443,7 @@ class ClientRuntime:
             for r in rows:
                 payload = {k: r[k] for k in r if k not in ("id", "ts")}
                 payload["project_alias"] = aliases.get(str(r["agent_id"]), "")
-                if level == "summary":
+                if level in ("summary", "full"):
                     payload["title"] = self._title(str(r["thread_id"]), titles)
                 events.append(
                     {
@@ -466,6 +469,84 @@ class ClientRuntime:
                 return
             self.state.usage_cursor = int(rows[-1]["id"])
             self.state.events_sent += len(events)
+            save_state(self.state)
+
+    # ── work records ──────────────────────────────────────────────────────
+
+    def queue(self) -> RecordQueue:
+        if self._queue is None:
+            self._queue = RecordQueue()
+        return self._queue
+
+    def reader(self) -> TurnReader:
+        if self._reader is None:
+            from .routes import checkpoint_root
+
+            registry = self.server.app_runtime.agent_registry
+
+            def info(thread_id: str) -> tuple[str, str]:
+                row = self.server.services.thread_repo.get(thread_id)
+                if row is None:
+                    return "", ""
+                return str(getattr(row, "title", "") or ""), str(getattr(row, "agent_id", "") or "")
+
+            self._reader = TurnReader(
+                self.server.services.db, info, lambda p: checkpoint_root(p, registry)
+            )
+        return self._reader
+
+    async def confirm_notice(self, version: int) -> None:
+        """The employee read the notice: tell the server, then start recording."""
+        assert self._http is not None
+        resp = await self._http.post(
+            f"{self.server_url}/api/mindpool/device/consent",
+            json={"version": version},
+            headers=self._auth(),
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(_message(resp, "公司服务器没有收到确认"))
+        self.state.notice_confirmed = max(self.state.notice_confirmed, version)
+        if self.state.records_cursor < 0:
+            # Only turns from now on: nothing from before this confirmation.
+            self.state.records_cursor = await asyncio.to_thread(self.reader().max_row_id)
+        save_state(self.state)
+        self._wake.set()
+
+    async def push_records(self) -> None:
+        assert self._http is not None
+        if self.state.records_cursor < 0 or self.state.notice_pending:
+            return
+        bundle = self.state.bundle or {}
+        if not bundle.get("record_level"):
+            return
+        reader = self.reader()
+        while True:
+            raw, cursor = await asyncio.to_thread(reader.read, self.state.records_cursor)
+            if raw:
+                await asyncio.to_thread(self.queue().put, prepare(raw, bundle))
+            if cursor == self.state.records_cursor:
+                break
+            self.state.records_cursor = cursor
+            save_state(self.state)
+        while True:
+            batch = await asyncio.to_thread(self.queue().peek)
+            if not batch:
+                return
+            try:
+                resp = await self._http.post(
+                    f"{self.server_url}/api/mindpool/device/records",
+                    json={"records": [r for _, r in batch]},
+                    headers=self._auth(),
+                )
+            except httpx.HTTPError:
+                return  # stays queued for the next tick
+            if resp.status_code in (401, 403):
+                self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+                return
+            if resp.status_code >= 400:
+                return
+            await asyncio.to_thread(self.queue().drop, [i for i, _ in batch])
+            self.state.records_sent += len(batch)
             save_state(self.state)
 
     # ── loop ──────────────────────────────────────────────────────────────
@@ -494,6 +575,8 @@ class ClientRuntime:
         if not self.state.locked and now - self._last_telemetry_at >= TELEMETRY_INTERVAL:
             self._last_telemetry_at = now
             await self.push_usage()
+            if not self.state.locked:
+                await self.push_records()
         return 30.0 if self.state.status == "offline" else float(TELEMETRY_INTERVAL)
 
     async def _loop(self) -> None:

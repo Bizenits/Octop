@@ -67,7 +67,10 @@ describe("mindpool items by role", () => {
   });
   it("shows enrollment admin only to server admins", async () => {
     const { mindpoolNavItems } = await import("./sidebarNav");
-    expect(mindpoolNavItems("server", null).map((i) => i.key)).toEqual(["mindpool-home"]);
+    expect(mindpoolNavItems("server", null).map((i) => i.key)).toEqual([
+      "mindpool-home",
+      "mindpool-records",
+    ]);
     const admin = { role: "admin" } as never;
     expect(mindpoolNavItems("server", admin).map((i) => i.key)).toContain("mindpool-admin");
   });

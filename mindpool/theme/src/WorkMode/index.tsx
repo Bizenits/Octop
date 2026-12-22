@@ -177,7 +177,12 @@ export default function WorkModePage() {
                 : "—"}
             </Descriptions.Item>
           </Descriptions>
-          <p className={styles.muted}>{t("mindpool.work.recordExplain")}</p>
+          <p className={styles.muted}>
+            {t(`mindpool.work.recordExplainLevel.${status.policy.record_level}`, {
+              defaultValue: "",
+            })}
+            {status.records_sent ? ` ${t("mindpool.work.recordsSent", { count: status.records_sent })}` : ""}
+          </p>
           <Button loading={busy} onClick={() => run(() => workApi.sync())}>
             {t("mindpool.work.syncNow")}
           </Button>

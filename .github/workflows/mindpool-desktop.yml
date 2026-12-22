@@ -256,7 +256,9 @@ jobs:
   publish:
     name: Publish the GitHub release
     needs: [package]
-    if: github.event_name == 'push'
+    # Publish whatever platforms built: a macOS runner that never starts must
+    # not hold back the Windows and Linux installers.
+    if: ${{ !cancelled() && github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -274,6 +276,7 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == tag && "${GITHUB_REF_NAME}" == mindpool-v* ]]; then VER="${GITHUB_REF_NAME#mindpool-v}"; else VER=$(tr -d '[:space:]' < mindpool/VERSION); fi
           TAG="mindpool-v${VER}"
+          ls dist/Mindpool-desktop-* >/dev/null 2>&1 || { echo "no installer was built"; exit 1; }
           (cd dist && sha256sum Mindpool-desktop-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
           NOTES="Mindpool ${VER}，从 ${GITHUB_SHA::8} 自动构建。安装包没有签名。管理员在公司服务器“入网管理 → 客户端版本”里新建 ${VER}，每个平台填这里的下载地址和 SHA256SUMS.txt 里的值，再发布。"
           if gh release view "$TAG" >/dev/null 2>&1; then

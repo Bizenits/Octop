@@ -31,7 +31,7 @@ docker compose -f mindpool/deploy/docker-compose.yml up -d --build
 
 ### 打安装包
 
-安装包由 GitHub Actions 打（`.github/workflows/mindpool-desktop.yml`）。fork 出来的仓库默认关着 Actions，先在仓库的 **Actions** 页点一次启用。之后每推一个 `mindpool-v` 开头的版本标签（例如 `mindpool-v0.2.0`），就会自动打 macOS（Apple 芯片）、Windows、Linux 三个包。想把公司服务器地址写进安装包，或者挑平台，用 **Run workflow** 手动跑（这个按钮要等工作流文件进了仓库默认分支才出现）。跑完在这次运行的 Artifacts 里下载：macOS 是 `.dmg`，Windows 是 `.exe`，Linux 是 `.deb`。安装包没有签名，macOS 第一次打开要在“系统设置 → 隐私与安全性”里点“仍要打开”，Windows 会提示“未知发布者”。
+安装包由 GitHub Actions 打（`.github/workflows/mindpool-desktop.yml`）。fork 出来的仓库默认关着 Actions，先在仓库的 **Actions** 页点一次启用。产品设计文档另存在私有仓库，需要时找仓库管理员授权。之后每推一个 `mindpool-v` 开头的版本标签（例如 `mindpool-v0.2.0`），就会自动打 macOS（Apple 芯片）、Windows、Linux 三个包。想把公司服务器地址写进安装包，或者挑平台，用 **Run workflow** 手动跑（这个按钮要等工作流文件进了仓库默认分支才出现）。跑完在这次运行的 Artifacts 里下载：macOS 是 `.dmg`，Windows 是 `.exe`，Linux 是 `.deb`。安装包没有签名，macOS 第一次打开要在“系统设置 → 隐私与安全性”里点“仍要打开”，Windows 会提示“未知发布者”。
 
 本地开发时可以直接跑客户端（macOS / Linux）：
 

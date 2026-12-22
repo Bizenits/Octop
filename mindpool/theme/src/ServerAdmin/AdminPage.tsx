@@ -139,6 +139,9 @@ export default function AdminPage() {
       default_model: v.default_model ?? "",
       daily_token_quota: v.daily_token_quota ?? 0,
       calls_per_minute: v.calls_per_minute ?? 0,
+      watermark: v.watermark ?? true,
+      banner: v.banner ?? true,
+      banner_text: v.banner_text ?? "",
       record_level: v.record_level,
       retention_days: v.retention_days ?? 365,
       redact_patterns: String(v.redact_patterns ?? "")
@@ -253,6 +256,15 @@ export default function AdminPage() {
         <Input />
       </Form.Item>
       <WorkRulesFields modelIds={resolvedIds.filter((id) => id !== "auto")} connectors={policy.connector_kinds} />
+      <Form.Item name="watermark" label={t("mindpool.marks.watermark")} extra={t("mindpool.marks.watermarkHint")} valuePropName="checked">
+        <Switch />
+      </Form.Item>
+      <Form.Item name="banner" label={t("mindpool.marks.bannerSwitch")} valuePropName="checked">
+        <Switch />
+      </Form.Item>
+      <Form.Item name="banner_text" label={t("mindpool.marks.bannerText")} extra={t("mindpool.marks.bannerTextHint")}>
+        <Input maxLength={200} />
+      </Form.Item>
       <Form.Item name="refresh_seconds" label={t("mindpool.admin.refresh")}>
         <InputNumber min={30} max={86400} style={{ width: 200 }} />
       </Form.Item>

@@ -134,6 +134,23 @@ async def _json(resp: httpx.Response, where: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def feishu_app(rt: Any) -> tuple[str, str]:
+    """The company's Feishu app: the one in organization sync, else the Feishu sign-in one.
+
+    Empty strings when there is none."""
+    org = rt.orgsync.settings()
+    if org.app.app_id and org.app.app_secret:
+        return org.app.app_id, rt.orgsync._unseal(org.app.app_secret)
+    row = rt.server.services.sso_repo.get_by_kind("feishu")
+    if row is not None and row.client_id and row.client_secret_enc is not None:
+        from octop.infra.auth.sso.crypto import decrypt_secret
+
+        return str(row.client_id), str(
+            decrypt_secret(rt.server.services.secret_repo, row.client_secret_enc)
+        )
+    return "", ""
+
+
 async def feishu_token(http: httpx.AsyncClient, app_id: str, secret: str) -> str:
     data = await _json(
         await http.post(
@@ -554,17 +571,7 @@ class DocSources:
             return await read_webdav(http, body.url, body.username, self._unseal(body.password))
         app_id, secret = body.app_id, self._unseal(body.app_secret)
         if not app_id:
-            org = self.rt.orgsync.settings()
-            app_id, secret = org.app.app_id, self.rt.orgsync._unseal(org.app.app_secret)
-            if not app_id:
-                row = self.rt.server.services.sso_repo.get_by_kind("feishu")
-                if row is not None and row.client_id and row.client_secret_enc is not None:
-                    from octop.infra.auth.sso.crypto import decrypt_secret
-
-                    app_id = str(row.client_id)
-                    secret = str(
-                        decrypt_secret(self.rt.server.services.secret_repo, row.client_secret_enc)
-                    )
+            app_id, secret = feishu_app(self.rt)
         if not app_id or not secret:
             raise SourceError("没有可用的飞书应用：请在这里或“组织同步”里填 App ID 和 Secret")
         token = await feishu_token(http, app_id, secret)

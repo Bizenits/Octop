@@ -13,7 +13,7 @@ confirm(){ V=$(curl -s $W/api/mindpool/client/status -H "$H" | j 'd["notice"]["v
 confirm; C="$PY $E/chat.py $W $WT $(cat /tmp/mp/agent)"
 
 curl -s -X POST $S/api/providers -o /dev/null
-OCTOP_HOME=/tmp/mp/server "$REPO/.venv/bin/octop" user create bob --password 'Bob-pass-12345!' --role user >/dev/null
+OCTOP_HOME=/tmp/mp/server env $( [ -s /tmp/mp/server_db ] && echo OCTOP_DATABASE_URL=$(cat /tmp/mp/server_db)) "$REPO/.venv/bin/octop" user create bob --password 'Bob-pass-12345!' --role user >/dev/null
 ID(){ curl -s $A/departments -H "$AH" | j "[u['id'] for u in d['users'] if u['label']=='$1'][0]"; }
 ALICE=$(ID alice); BOB=$(ID bob)
 for g in sales:销售部 dev:研发部; do curl -s -X POST $S/api/user-groups -H "$AH" -H "$J" -d "{\"user_group_id\":\"${g%%:*}\",\"name\":\"${g##*:}\"}" >/dev/null; curl -s -X PUT $S/api/user-groups/${g%%:*}/members -H "$AH" -H "$J" -d "{\"user_ids\":[$ALICE]}" >/dev/null; done
@@ -92,7 +92,7 @@ $PY $E/chat.py $W $WT $AG 'CALL execute {"command":"npm publish --dry-run"}' > /
 $PY $E/chat.py $W $WT $AG 'CALL execute {"command":"echo still-fine"}' 2>&1 | grep -o 'still-fine' | sort -u | sed 's/^/   other commands: /' | tail -1
 
 # Azure through the gateway, and the auto model.
-OCTOP_HOME=/tmp/mp/server "$REPO/.venv/bin/octop" provider create --name az --kind azure --base-url $F --api-key az-secret --models '[{"id":"vision-model","name":"V","input":["text","image"]},{"id":"long-model","name":"L"}]' >/dev/null
+OCTOP_HOME=/tmp/mp/server env $( [ -s /tmp/mp/server_db ] && echo OCTOP_DATABASE_URL=$(cat /tmp/mp/server_db)) "$REPO/.venv/bin/octop" provider create --name az --kind azure --base-url $F --api-key az-secret --models '[{"id":"vision-model","name":"V","input":["text","image"]},{"id":"long-model","name":"L"}]' >/dev/null
 M='[{"id":"fake-chat","provider":"upstream","model":"fake-chat"},{"id":"vision-model","provider":"az","model":"vision-model"},{"id":"long-model","provider":"az","model":"long-model"}]'
 pol "{\"models\":$M,\"default_model\":\"auto\",\"auto_model\":{\"enabled\":True,\"text_model\":\"fake-chat\",\"vision_model\":\"vision-model\",\"long_model\":\"long-model\",\"long_chars\":5000}}" | j '"8 auto on:", d["policy"]["auto_model"]["enabled"]'
 sync | j '"   models here:", d["policy"]["models"], d["policy"]["default_model"]'

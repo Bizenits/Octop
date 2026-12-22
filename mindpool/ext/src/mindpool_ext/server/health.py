@@ -223,3 +223,26 @@ def health(rt: Any) -> dict[str, Any]:
         "storage": rt.storage.settings().kind,
         "checked_at": now(),
     }
+
+
+def gateway_alert(rt: Any, hour: str) -> tuple[str, str] | None:
+    """The alert to raise for the last hour's failure rate, once per clock hour; None if fine.
+
+    Runs in a worker thread; the caller sends it from the event loop.
+    """
+    settings = rt.alerts.settings()
+    if not settings.failure_percent:
+        return None
+    gw = _gateway(rt)
+    if gw["calls"] < settings.failure_min_calls:
+        return None
+    if gw["failure_rate"] * 100 < settings.failure_percent:
+        return None
+    text = (
+        f"【Mindpool】最近一小时模型调用失败 {gw['failed']} / {gw['calls']} 次"
+        f"（{gw['failure_rate']:.0%}），超过告警线 {settings.failure_percent}%。"
+    )
+    if gw["channels_open"]:
+        text += f"暂停中的通道：{'、'.join(gw['channels_open'])}。"
+    text += "请在“系统健康”里查看，并检查模型服务和密钥。"
+    return f"gateway-failures:{hour}", text

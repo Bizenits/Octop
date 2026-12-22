@@ -54,9 +54,20 @@ export default function TwinsTab() {
         <Switch
           checked={!!view?.settings.enabled}
           aria-label={t("mindpool.twin.enabled")}
-          onChange={(on) => void run(() => serverApi.saveTwinSettings(on))}
+          onChange={(on) =>
+            void run(() => serverApi.saveTwinSettings({ enabled: on, min_score: view?.settings.min_score ?? 0 }))
+          }
         />
         {t("mindpool.twin.enabled")}
+        <span style={{ marginLeft: 16 }}>{t("mindpool.twinPick.minScore")}</span>
+        <Select
+          style={{ width: 160 }}
+          value={view?.settings.min_score ?? 0}
+          onChange={(min_score: number) =>
+            void run(() => serverApi.saveTwinSettings({ enabled: !!view?.settings.enabled, min_score }))
+          }
+          options={[0, 3, 4, 5].map((n) => ({ value: n, label: n ? t("mindpool.twinPick.atLeast", { n }) : t("mindpool.twinPick.any") }))}
+        />
       </Space>
       {view?.settings.enabled && !view.model_ready ? (
         <Alert type="warning" message={t("mindpool.twin.needModel")} style={{ marginBottom: 12 }} />

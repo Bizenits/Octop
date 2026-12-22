@@ -15,6 +15,7 @@ import ShareSkillsCard from "../Ops/ShareSkillsCard";
 import StatusBar from "./StatusBar";
 import { useWorkStatus } from "./useWorkStatus";
 import styles from "./work.module.less";
+import { SourceTag } from "../Departments/ExceptionsPanel";
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -54,6 +55,11 @@ export default function WorkModePage() {
   };
   const waiting = s === "pending" && !!pending?.sso && started;
   const personal = status?.role === "personal" || cachedRole() === "personal";
+  // A tag only where the setting is not the company's own.
+  const Source = ({ of }: { of: string }) => {
+    const src = status?.policy?.sources?.[of];
+    return src && src.kind !== "company" ? <SourceTag source={src} /> : null;
+  };
   const head = personal ? "mindpool.personal" : "mindpool.work";
   return (
     <PageShell title={t(`${head}.title`)} subtitle={t(`${head}.subtitle`)}>
@@ -169,13 +175,19 @@ export default function WorkModePage() {
               <Descriptions.Item label={t("mindpool.dept.name")}>{status.policy.department}</Descriptions.Item>
             ) : null}
             <Descriptions.Item label={t("mindpool.work.models")}>
-              {status.policy.models.join("、") || "—"}
+              {status.policy.models.join("、") || "—"} <Source of="models" />
             </Descriptions.Item>
             <Descriptions.Item label={t("mindpool.work.quota")}>
               {status.policy.daily_token_quota
                 ? status.policy.daily_token_quota.toLocaleString()
-                : t("mindpool.work.noLimit")}
+                : t("mindpool.work.noLimit")}{" "}
+              <Source of="daily_token_quota" />
             </Descriptions.Item>
+            {status.policy.calls_per_minute ? (
+              <Descriptions.Item label={t("mindpool.dept.callsPerMinute")}>
+                {status.policy.calls_per_minute} <Source of="calls_per_minute" />
+              </Descriptions.Item>
+            ) : null}
             {personal ? (
               <>
                 <Descriptions.Item label={t("mindpool.personal.usage")}>

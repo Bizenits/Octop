@@ -299,3 +299,32 @@ def test_secret_key_is_never_shown(rt, tmp_path):
     view = rt.storage.public()
     assert "secret_key" not in view and view["has_secret"] is False
     assert json.loads(json.dumps(view))["kind"] == "files"
+
+
+def test_gateway_failure_alert_once_per_hour(rt):
+    from mindpool_ext.server.alerts import AlertSettings
+    from mindpool_ext.server.health import gateway_alert
+
+    for i in range(30):
+        rt.store.record_gateway_call(
+            user_id=1,
+            device_id="d",
+            model="m",
+            provider="p",
+            upstream_model="m",
+            input_tokens=1,
+            output_tokens=1,
+            latency_ms=10,
+            status="http_500" if i < 9 else "ok",
+        )
+    found = gateway_alert(rt, "2026-12-22T10")
+    assert found is not None
+    aid, text = found
+    assert aid == "gateway-failures:2026-12-22T10" and "9 / 30" in text
+    # A higher line, or fewer calls than needed, raises nothing.
+    rt.store.put_policy(AlertSettings(failure_percent=50).model_dump(), 1, name="alerts")
+    assert gateway_alert(rt, "2026-12-22T10") is None
+    rt.store.put_policy(AlertSettings(failure_min_calls=100).model_dump(), 1, name="alerts")
+    assert gateway_alert(rt, "2026-12-22T10") is None
+    rt.store.put_policy(AlertSettings(failure_percent=0).model_dump(), 1, name="alerts")
+    assert gateway_alert(rt, "2026-12-22T10") is None

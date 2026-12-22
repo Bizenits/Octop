@@ -9,7 +9,7 @@ j(){ python3 -c "import sys,json;d=json.load(sys.stdin);print($1)"; }
 P=$(python3 -c "import json;print(json.load(open('/tmp/mp/p.json'))['project_id'])"); AG=$(cat /tmp/mp/agent)
 V=$(curl -s $W/api/mindpool/client/status -H "$H" | j 'd["notice"]["version"]'); curl -s -X POST $W/api/mindpool/client/consent -H "$H" -H "$J" -d "{\"version\":$V}" >/dev/null
 C="$PY $E/chat.py $W $WT $AG"
-for u in bob:Bob-pass-12345! carol:Carol-pass-1234!; do OCTOP_HOME=/tmp/mp/server "$OCTOP" user create ${u%%:*} --password "${u#*:}" --role user >/dev/null 2>&1; done
+for u in bob:Bob-pass-12345! carol:Carol-pass-1234!; do OCTOP_HOME=/tmp/mp/server env $( [ -s /tmp/mp/server_db ] && echo OCTOP_DATABASE_URL=$(cat /tmp/mp/server_db)) "$OCTOP" user create ${u%%:*} --password "${u#*:}" --role user >/dev/null 2>&1; done
 BT=$(tok $S bob 'Bob-pass-12345!'); CT=$(tok $S carol 'Carol-pass-1234!')
 ID(){ curl -s $A/departments -H "$AH" | j "[u['id'] for u in d['users'] if u['label']=='$1'][0]"; }
 curl -s -X POST $S/api/user-groups -H "$AH" -H "$J" -d '{"user_group_id":"sales","name":"销售部"}' >/dev/null
@@ -56,7 +56,7 @@ curl -s $F/robot | j '"   robot got the brief:", any("每日简报" in m for m i
 
 # 5 A WebDAV document source fills a knowledge base, and follows changes.
 mkdir -p /tmp/mp/dav/制度/旧; printf '# 报销制度\n差旅住宿每晚不超过五百元。\n' > /tmp/mp/dav/制度/报销.md; printf '旧的\n' > /tmp/mp/dav/制度/旧/作废.txt; printf 'x' > /tmp/mp/dav/图.png
-OCTOP_HOME=/tmp/mp/server "$OCTOP" provider create --name emb --kind openai --base-url $F/v1 --api-key sk-upstream-secret --models '[{"id":"fake-embed","name":"Fake Embed","embedding":true}]' >/dev/null 2>&1
+OCTOP_HOME=/tmp/mp/server env $( [ -s /tmp/mp/server_db ] && echo OCTOP_DATABASE_URL=$(cat /tmp/mp/server_db)) "$OCTOP" provider create --name emb --kind openai --base-url $F/v1 --api-key sk-upstream-secret --models '[{"id":"fake-embed","name":"Fake Embed","embedding":true}]' >/dev/null 2>&1
 EMB=$(curl -s $S/api/admin/providers -H "$AH" | j '[p["id"] for p in (d if isinstance(d,list) else d.get("items",[])) if p["name"]=="emb"][0]')
 curl -s -X PUT $S/api/knowledge-bases/feature -H "$AH" -H "$J" -d "{\"enabled\":true,\"backend\":\"remote\",\"model\":\"fake-embed\",\"provider_id\":\"$EMB\"}" | j '"5 knowledge feature:", d.get("usable", d)'
 KB=$(curl -s -X POST $S/api/knowledge-bases -H "$AH" -H "$J" -d '{"name":"公司制度"}' | j 'd["id"]')

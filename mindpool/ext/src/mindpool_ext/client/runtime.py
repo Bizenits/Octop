@@ -441,6 +441,7 @@ class ClientRuntime:
             settings.set_active_model(GATEWAY_PROVIDER, default)
         runtime = getattr(self.server, "app_runtime", None)
         if runtime is not None:
+            await self._drop_retired_project_models(runtime.agent_registry, ids)
             await runtime.agent_registry.on_provider_changed(provider_name=GATEWAY_PROVIDER)
             await runtime.agent_registry.on_provider_changed(active_model_changed=True)
             if rebuild:
@@ -448,6 +449,21 @@ class ClientRuntime:
             elif rules_changed:
                 runtime.agent_registry.reload_octop_harnesss()
         logger.info("mindpool: applied policy v%s (%d models)", bundle.get("version"), len(ids))
+
+    async def _drop_retired_project_models(self, registry: Any, ids: list[Any]) -> None:
+        """A project whose chosen model the company no longer offers goes back to the default."""
+        from .projects import load_projects, save_projects
+
+        projects = load_projects()
+        changed = False
+        for p in projects:
+            if p.model and p.model not in ids:
+                p.model = ""
+                changed = True
+                with contextlib.suppress(Exception):
+                    await registry.update(p.agent_id, default_model=None)
+        if changed:
+            save_projects(projects)
 
     def _apply_approvals(self, bundle: dict[str, Any]) -> None:
         """Company approval rules: listed tools always wait for the employee."""

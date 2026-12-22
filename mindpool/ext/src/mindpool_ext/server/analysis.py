@@ -400,6 +400,44 @@ class AnalysisStore:
         with self._db.connect() as conn:
             return [dict(r) for r in conn.execute(sql + " ORDER BY ts", tuple(params)).fetchall()]
 
+    def knowledge_use(self, user_id: int, since: int) -> dict[str, Any]:
+        """How colleagues used the company knowledge that came from this person's work."""
+        with self._db.connect() as conn:
+            mine = {
+                str(dict(r)["id"]): str(dict(r)["title"])
+                for r in conn.execute(
+                    "SELECT id, title FROM mindpool_knowledge WHERE user_id = ? "
+                    "AND status = 'approved'",
+                    (user_id,),
+                ).fetchall()
+            }
+            rows = (
+                conn.execute(
+                    "SELECT user_id, items FROM mindpool_knowledge_access "
+                    "WHERE ts >= ? AND user_id <> ? AND found = 1",
+                    (since, user_id),
+                ).fetchall()
+                if mine
+                else []
+            )
+        uses: Counter[str] = Counter()
+        people: set[int] = set()
+        for r in rows:
+            d = dict(r)
+            try:
+                items = json.loads(d["items"] or "[]")
+            except ValueError:
+                continue
+            hit = [str(i) for i in items if str(i) in mine]
+            if hit:
+                people.add(int(d["user_id"]))
+                uses.update(hit)
+        return {
+            "reused": sum(uses.values()),
+            "reused_by": len(people),
+            "reused_items": [{"title": mine[k], "count": n} for k, n in uses.most_common(5)],
+        }
+
     def approved_counts(self, since: int) -> dict[int, int]:
         with self._db.connect() as conn:
             rows = conn.execute(
@@ -553,7 +591,11 @@ def profile(
     records: list[dict[str, Any]], assessments: list[dict[str, Any]], approved: int
 ) -> dict[str, Any]:
     """One person's picture over a period, from their records and scores."""
+    from .ops import citations
+
     tools: Counter[str] = Counter()
+    cited: Counter[str] = Counter()
+    cited_turns = 0
     kinds: Counter[str] = Counter()
     ops: Counter[str] = Counter()
     projects: Counter[str] = Counter()
@@ -571,8 +613,14 @@ def profile(
             ops[str(f.get("op", ""))] += 1
             if f.get("kind"):
                 kinds[str(f["kind"])] += 1
+        found = [str(c.get("title", "")) for c in body.get("citations") or []]
+        found = found or citations(str(body.get("answer") or ""))
+        if found:
+            cited_turns += 1
+            cited.update(t for t in found if t)
     scored = [a for a in assessments if int(a.get("score") or 0) > 0]
     types: Counter[str] = Counter(a["task_type"] for a in scored if a.get("task_type"))
+
     weekly: dict[str, list[int]] = defaultdict(list)
     for a in scored:
         weekly[time.strftime("%G-W%V", time.gmtime(int(a["ts"])))].append(int(a["score"]))
@@ -590,6 +638,9 @@ def profile(
         "task_types": dict(types.most_common()),
         "scored": len(scored),
         "avg_score": avg,
+        # Company knowledge this person's answers drew on (【公司知识：标题】 marks).
+        "cited_turns": cited_turns,
+        "cited_titles": [{"title": t, "count": n} for t, n in cited.most_common(5)],
         "weekly_scores": [
             {"week": w, "avg": round(sum(v) / len(v), 2), "count": len(v)}
             for w, v in sorted(weekly.items())

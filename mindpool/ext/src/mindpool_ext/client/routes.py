@@ -445,6 +445,33 @@ async def get_project(
     return {**_project_view(request, p), "overview": ov}
 
 
+class ProjectModelBody(BaseModel):
+    model: str = Field(default="", max_length=200, description="Company model id; empty = default.")
+
+
+@projects_router.put("/{project_id}/model", summary="Use one of the company's models in a project")
+async def set_project_model(
+    project_id: str, body: ProjectModelBody, request: Request, _: Any = Depends(current_user)
+) -> Any:
+    from .runtime import GATEWAY_PROVIDER
+
+    rt = _rt(request)
+    projects = load_projects()
+    p = next((x for x in projects if x.project_id == project_id), None)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    offered = [m.get("id") for m in (rt.state.bundle.get("gateway") or {}).get("models") or []]
+    if body.model and body.model not in offered:
+        return JSONResponse(status_code=400, content={"message": "公司没有开放这个模型"})
+    registry = rt.server.app_runtime.agent_registry
+    await registry.update(
+        p.agent_id, default_model=f"{GATEWAY_PROVIDER}/{body.model}" if body.model else None
+    )
+    p.model = body.model
+    save_projects(projects)
+    return {**_project_view(request, p), "models": offered}
+
+
 @projects_router.delete("/{project_id}", summary="Remove a project (the folder is kept)")
 async def delete_project(
     project_id: str, request: Request, _: Any = Depends(current_user)
@@ -822,6 +849,74 @@ async def _attach_feedback(rt: ClientRuntime, turns: list[dict[str, Any]]) -> No
         if m:
             t["rating"] = m["rating"]
             t["comment"] = m.get("comment") or ""
+
+
+class MinuteBody(BaseModel):
+    link: str = Field(min_length=1, max_length=500)
+
+
+MINUTES_DIR = "飞书妙记"
+
+
+@projects_router.post("/{project_id}/minutes", summary="Bring a Feishu minute's transcript in")
+async def project_minutes(
+    project_id: str, body: MinuteBody, request: Request, _: Any = Depends(current_user)
+) -> Any:
+    rt = _rt(request)
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    if rt.mode != "work" or not rt.state.device_token or rt._http is None:
+        return JSONResponse(status_code=409, content={"message": "飞书妙记只能在工作模式里导入"})
+    try:
+        resp = await rt._http.post(
+            f"{rt.server_url}/api/mindpool/device/feishu/minutes",
+            json={"link": body.link},
+            headers=rt._auth(),
+            timeout=60.0,
+        )
+    except httpx.HTTPError as exc:
+        return JSONResponse(status_code=502, content={"message": f"连不上公司服务器：{exc}"})
+    try:
+        got = resp.json()
+    except ValueError:
+        got = {}
+    if resp.status_code >= 400:
+        message = str(got.get("message") or f"公司服务器返回 HTTP {resp.status_code}")
+        if got.get("code") == "feishu_not_connected":
+            # Not an error of this page: the employee connects once on the company
+            # server's own page, signed in there, and comes back.
+            return {
+                "connected": False,
+                "message": message,
+                "connect_url": f"{rt.server_url}{got.get('page') or '/mindpool/feishu'}",
+            }
+        return JSONResponse(status_code=resp.status_code, content={"message": message})
+    title = safe_minute_title(str(got.get("title") or ""))
+    folder = Path(p.path) / MINUTES_DIR
+    target = folder / f"{title}.md"
+    n = 2
+    while target.exists():
+        target = folder / f"{title} ({n}).md"
+        n += 1
+    head = f"# {got.get('title') or title}\n\n"
+    if got.get("url"):
+        head += f"来源：{got['url']}\n\n"
+    folder.mkdir(parents=True, exist_ok=True)
+    target.write_text(head + str(got.get("text") or ""), encoding="utf-8")
+    return {
+        "connected": True,
+        "path": str(target.relative_to(Path(p.path))),
+        "title": got.get("title") or title,
+    }
+
+
+def safe_minute_title(title: str) -> str:
+    """A file name from a minute's title, without folders or characters Windows refuses."""
+    import re
+
+    cleaned = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", title).strip().strip(".")
+    return re.sub(r"\s+", " ", cleaned)[:80] or "飞书妙记"
 
 
 ARCHIVE_FILE_BYTES = 20 * 1024 * 1024

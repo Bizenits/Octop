@@ -12,7 +12,7 @@ confirm(){ V=$(curl -s $W/api/mindpool/client/status -H "$H" | j 'd["notice"]["v
 C="$PY $E/chat.py $W $WT $(cat /tmp/mp/agent)"
 
 # 1 A provider that always answers 503, with the working one as its fallback.
-OCTOP_HOME=/tmp/mp/server "$REPO/.venv/bin/octop" provider create --name down --kind openai \
+OCTOP_HOME=/tmp/mp/server env $( [ -s /tmp/mp/server_db ] && echo OCTOP_DATABASE_URL=$(cat /tmp/mp/server_db)) "$REPO/.venv/bin/octop" provider create --name down --kind openai \
   --base-url http://127.0.0.1:19100/down/v1 --api-key sk-down --models '[{"id":"fake-chat","name":"Fake Chat","context_window":32000}]' >/dev/null 2>&1
 curl -s -X POST $S/api/providers -o /dev/null
 OLD=$(curl -s $A/policy -H "$AH" | j 'json.dumps({k: d["policy"][k] for k in ("models", "default_model")})')

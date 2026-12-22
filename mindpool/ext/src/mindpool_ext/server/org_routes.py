@@ -36,6 +36,12 @@ def config_epoch(rt: ServerRuntime, user_id: int) -> str:
             conn.execute("SELECT COALESCE(MAX(updated_at), 0) AS n FROM user_group"),
         ]
         stamps = [str(dict(c.fetchone())["n"]) for c in parts]
+        own = conn.execute(
+            "SELECT updated_at FROM mindpool_person_exceptions WHERE user_id = ?", (user_id,)
+        ).fetchone()
+    # A person exception: changed, removed, or past its last day.
+    exc = rt.departments.store.exception(user_id) if own else None
+    stamps.append(f"{dict(own)['updated_at']}:{exc.active(rt.today())}" if own and exc else "-")
     groups = sorted(rt.server.services.repos.user_group_member_repo.group_ids_for_user(user_id))
     raw = "|".join([*stamps, ",".join(groups)])
     return hashlib.sha256(raw.encode()).hexdigest()[:16]

@@ -68,6 +68,8 @@ def rt(tmp_path):
     rt.spot_checks.ensure_schema()
     rt.ops.ensure_schema()
     rt.collab.ensure_schema()
+    rt.minutes.ensure_schema()
+    rt.twins.ensure_schema()
     return rt
 
 
@@ -286,3 +288,49 @@ def test_erasing_one_person_keeps_totals_and_the_audit_trail(rt):
     assert rt.store.department_tokens_since("g1", 0) == 20
     assert len(rt.store.list_record_views()) == 1
     assert rt.privacy.erasures()[0]["user_label"] == "u1"
+
+
+def test_person_exception_wins_and_says_where_each_setting_came_from(rt):
+    from mindpool_ext.server.departments import PersonException
+
+    rt.store.put_policy(WorkPolicy(daily_token_quota=100, calls_per_minute=10).model_dump(), 9)
+    rt.departments.store.put(
+        "g1", DepartmentConfig(work=PolicyOverride(daily_token_quota=500, approval_tools=[])), 9
+    )
+    rt.departments.store.set_order(["g1", "g2"], 9)
+    policy, _, dept, sources = rt.explain_policy(1, "work")
+    assert (policy.daily_token_quota, dept.name) == (500, "销售部")
+    assert sources["daily_token_quota"] == {"kind": "department", "name": "销售部"}
+    assert sources["calls_per_minute"] == {"kind": "company"}
+
+    exc = PersonException(
+        note="季度项目", until="2999-12-31", work=PolicyOverride(daily_token_quota=5000)
+    )
+    rt.departments.store.put_exception(1, exc, 9)
+    policy, _, _, sources = rt.explain_policy(1, "work")
+    assert policy.daily_token_quota == 5000
+    assert sources["daily_token_quota"]["kind"] == "person"
+    assert sources["approval_tools"] == {"kind": "department", "name": "销售部"}
+    # Personal mode keeps its own settings: the exception sets nothing there.
+    assert rt.explain_policy(1, "personal")[3]["daily_token_quota"]["kind"] != "person"
+    # Someone else is not touched.
+    assert rt.explain_policy(3, "work")[0].daily_token_quota == 100
+
+    # Past its last day it no longer applies, but it is still listed.
+    rt.departments.store.put_exception(1, exc.model_copy(update={"until": "2000-01-01"}), 9)
+    assert rt.explain_policy(1, "work")[0].daily_token_quota == 500
+    assert 1 in rt.departments.store.exceptions()
+    assert rt.departments.store.drop_exception(1)
+    assert rt.departments.store.exception(1) is None
+    assert not rt.departments.store.drop_exception(1)
+
+
+def test_person_exception_dates_are_checked():
+    from mindpool_ext.server.departments import PersonException
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        PersonException(until="next week")
+    assert PersonException(until="").active("2026-12-22")
+    assert PersonException(until="2026-12-22").active("2026-12-22")
+    assert not PersonException(until="2026-12-21").active("2026-12-22")

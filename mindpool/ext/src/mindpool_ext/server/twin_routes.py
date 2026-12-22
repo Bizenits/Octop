@@ -12,7 +12,7 @@ from octop.api.deps import current_user
 from .access import admin_user
 from .changes import note_changes
 from .runtime import ServerRuntime
-from .twins import Kind, TwinError, TwinItem, TwinSettings, shareable
+from .twins import MAX_RECORDS, Kind, TwinError, TwinItem, TwinSettings, shareable
 
 mine = APIRouter(prefix="/api/mindpool/me/twin", tags=["mindpool"])
 admin = APIRouter(prefix="/api/mindpool/admin/twins", tags=["mindpool"])
@@ -60,6 +60,43 @@ async def refresh_twin(request: Request, user: Any = Depends(current_user)) -> d
     except TwinError as exc:
         raise _refuse(exc) from exc
     return _my_view(rt, int(user.id))
+
+
+@mine.get("/candidates", summary="My turns the next refresh would read, best scored first")
+async def twin_candidates(request: Request, user: Any = Depends(current_user)) -> dict[str, Any]:
+    rt = _rt(request)
+    uid = int(user.id)
+    twin = rt.twins.get(uid)
+    rows = rt.twins.candidates(uid, twin["read_until"] if twin else 0)
+    return {
+        "min_score": rt.twins.settings().min_score,
+        "limit": MAX_RECORDS,
+        "candidates": [
+            {
+                "record_id": c["record_id"],
+                "ts": c["ts"],
+                "project": (c.get("project") or {}).get("name") or "",
+                "question": str(c.get("question") or "")[:200],
+                "score": c["score"],
+                "task_type": c["task_type"],
+                "skipped": c["skipped"],
+                "eligible": c["eligible"],
+            }
+            for c in rows[:300]
+        ],
+    }
+
+
+class Choice(BaseModel):
+    use: bool
+
+
+@mine.put("/candidates/{record_id:path}", summary="Keep one of my turns out of my twin, or not")
+async def choose_candidate(
+    record_id: str, body: Choice, request: Request, user: Any = Depends(current_user)
+) -> dict[str, bool]:
+    _rt(request).twins.choose(int(user.id), record_id[:200], body.use)
+    return {"use": body.use}
 
 
 class TwinPatch(BaseModel):

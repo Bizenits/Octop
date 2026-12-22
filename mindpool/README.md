@@ -2,6 +2,16 @@
 
 基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b14 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。正式文档见 [manual/](manual/README.md)（产品概述、安装部署、管理员手册、员工手册、接口参考、安全与隐私、运维、常见问题、开发者指南），版本说明见 [CHANGELOG.md](CHANGELOG.md)，参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)，分批计划见 [ROADMAP.md](ROADMAP.md)。下面按批次记录每批做了什么、怎么验证、默认决定和限制。
 
+## 第十七批：遗留小项
+
+个人例外和配置来源说明、网关失败率告警、工作模式水印与横幅、画像里的公司知识使用、分身素材挑选、按项目选模型、飞书妙记（员工本人授权）。
+
+试用：`bash mindpool/ext/tests/e2e/up.sh && bash mindpool/ext/tests/e2e/enroll.sh && bash mindpool/ext/tests/e2e/records.sh && bash mindpool/ext/tests/e2e/finish.sh`（假模型兼做模拟飞书：授权页直接同意、返回一条妙记的文字稿）。
+
+默认决定：水印和横幅默认开；失败率告警线 20%、一小时至少 20 次调用；分身不限评分（管理员可设 3 / 4 / 5 分）；个人例外不设最后一天就一直有效；飞书妙记只在工作模式、每次只读员工贴的那一条，不列出、不批量读取。
+
+限制：飞书妙记只用模拟接口测过，没有在真实飞书租户验证；飞书应用需要开通“查看妙记文件”“导出妙记转写的文字内容”和 `offline_access`，并把 `https://<服务器地址>/api/mindpool/feishu/callback` 登记为重定向地址。水印防的是截图追溯，挡不住手机拍屏。
+
 ## 第十六批：可靠性与规模
 
 服务端支持多台一起跑、模型通道互备、正文外置存储。管理端“工作规则”里每个模型可以设备用通道和每人每分钟调用上限；系统管理员多了“存储”页；“系统健康”下面多了服务器实例、后台任务和模型通道三张表。

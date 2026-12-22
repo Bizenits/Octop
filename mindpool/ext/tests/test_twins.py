@@ -155,3 +155,27 @@ def test_a_failed_run_can_be_tried_again_at_once(rt, monkeypatch):
     monkeypatch.setattr(twins_mod, "call_model", good)
     asyncio.run(build(rt, 1))
     assert rt.twins.get(1)["error"] == "" and rt.twins.items(1)
+
+
+def test_twin_reads_the_best_scored_turns_and_skips_what_the_person_leaves_out(rt):
+    for i, q in enumerate(["写周报", "写合同", "闲聊"]):
+        add_record(rt, 2, f"t:{i}", 1_800_000_000 + i, question=q)
+    ids = [c["record_id"] for c in rt.twins.candidates(2, 0)]
+    assert len(ids) == 3
+    with rt.server.services.db.transaction() as conn:
+        for rid, score in zip(sorted(ids), (5, 2, 4), strict=True):
+            conn.execute(
+                "INSERT INTO mindpool_assessments(record_id, user_id, ts, task_type, score, "
+                "reason, model, assessed_at) VALUES (?, 2, 1, '文档', ?, '', 'm', 1)",
+                (rid, score),
+            )
+    cands = rt.twins.candidates(2, 0)
+    assert [c["score"] for c in cands] == [5, 4, 2]
+    # A floor leaves out the low ones; the person leaves out one more.
+    rt.twins.save_settings(TwinSettings(enabled=True, min_score=4), 9)
+    assert [c["question"] for c in rt.twins._unread(2, 0)] == ["写周报", "闲聊"]
+    rt.twins.choose(2, cands[0]["record_id"], False)
+    assert [c["question"] for c in rt.twins._unread(2, 0)] == ["闲聊"]
+    assert rt.twins.unread_count(2) == 1
+    rt.twins.choose(2, cands[0]["record_id"], True)
+    assert rt.twins.unread_count(2) == 2

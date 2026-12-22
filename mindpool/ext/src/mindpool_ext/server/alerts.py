@@ -85,6 +85,18 @@ class AlertSettings(BaseModel):
     send_personal: bool = Field(
         default=False, description="Also send a person's daily quota alerts to the robots."
     )
+    failure_percent: int = Field(
+        default=20,
+        ge=0,
+        le=100,
+        description="Alert when this share of the last hour's model calls failed; 0 = off.",
+    )
+    failure_min_calls: int = Field(
+        default=20,
+        ge=1,
+        le=100000,
+        description="…counting only hours with at least this many calls.",
+    )
 
 
 def signed_request(robot: Robot, text: str, t: float) -> tuple[str, dict[str, Any]]:
@@ -153,6 +165,8 @@ class Alerts:
         s = self.settings()
         return {
             "send_personal": s.send_personal,
+            "failure_percent": s.failure_percent,
+            "failure_min_calls": s.failure_min_calls,
             "robots": [
                 {
                     "id": r.id,

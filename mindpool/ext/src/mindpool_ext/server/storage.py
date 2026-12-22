@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from datetime import datetime
 from typing import Any
 
 import httpx
@@ -148,11 +149,21 @@ class Storage:
 
     async def _loop(self) -> None:
         from ..version import product_version
+        from .health import gateway_alert
 
+        ticks = 0
         while True:
             try:
                 await asyncio.to_thread(self.rt.cluster.heartbeat, product_version())
                 await asyncio.to_thread(self.apply)
+                # Every five minutes, on one instance: alert on a high failure rate.
+                if ticks % 5 == 0 and self.rt.cluster.lead("gateway-watch", TICK * 6):
+                    tz = self.rt.local_midnight().tzinfo
+                    hour = datetime.now(tz).strftime("%Y-%m-%dT%H")
+                    found = await asyncio.to_thread(gateway_alert, self.rt, hour)
+                    if found:
+                        self.rt.alerts.notify(*found)
+                ticks += 1
             except asyncio.CancelledError:
                 raise
             except Exception:

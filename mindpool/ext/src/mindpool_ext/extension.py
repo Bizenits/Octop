@@ -94,6 +94,7 @@ class MindpoolExtension:
                 department_routes,
                 gateway,
                 mcp_routes,
+                minutes_routes,
                 ops_routes,
                 org_routes,
                 privacy_routes,
@@ -127,6 +128,9 @@ class MindpoolExtension:
             app.include_router(collab_routes.router)
             app.include_router(collab_routes.admin)
             app.include_router(reliability_routes.admin)
+            app.include_router(minutes_routes.mine)
+            app.include_router(minutes_routes.public)
+            app.include_router(minutes_routes.device)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)
@@ -153,6 +157,8 @@ class MindpoolExtension:
                 "/api/mindpool/oauth/register",
                 "/api/mindpool/oauth/token",
                 "/api/mindpool/oauth/revoke",
+                # Feishu's sign-in sends the employee back here; it checks its own state.
+                "/api/mindpool/feishu/callback",
             ]
             prefixes += ["/api/mindpool/device/", "/api/mindpool/gw/", "/api/mindpool/desktop/"]
         elif self.settings.role in ("work", "personal"):

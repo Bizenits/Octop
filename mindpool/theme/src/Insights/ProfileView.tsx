@@ -71,6 +71,30 @@ export default function ProfileView({ p }: { p: WorkProfile }) {
             </div>
           ) : null}
         </Descriptions.Item>
+        <Descriptions.Item label={t("mindpool.knowledgeUse.cited")}>
+          {p.cited_turns ? t("mindpool.knowledgeUse.citedTurns", { n: p.cited_turns }) : "—"}
+          {p.cited_titles?.length ? (
+            <div style={{ marginTop: 4 }}>
+              {p.cited_titles.map((c) => (
+                <Tag key={c.title}>
+                  {c.title}（{c.count}）
+                </Tag>
+              ))}
+            </div>
+          ) : null}
+        </Descriptions.Item>
+        <Descriptions.Item label={t("mindpool.knowledgeUse.reused")}>
+          {p.reused ? t("mindpool.knowledgeUse.reusedText", { n: p.reused, people: p.reused_by ?? 0 }) : "—"}
+          {p.reused_items?.length ? (
+            <div style={{ marginTop: 4 }}>
+              {p.reused_items.map((c) => (
+                <Tag key={c.title}>
+                  {c.title}（{c.count}）
+                </Tag>
+              ))}
+            </div>
+          ) : null}
+        </Descriptions.Item>
         <Descriptions.Item label={t("mindpool.insight.reverted")}>{p.reverted}</Descriptions.Item>
         <Descriptions.Item label={t("mindpool.admin.tokens")}>{p.tokens.toLocaleString()}</Descriptions.Item>
         <Descriptions.Item label={t("mindpool.insight.weekly")}>

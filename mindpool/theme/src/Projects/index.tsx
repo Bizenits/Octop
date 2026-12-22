@@ -5,12 +5,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { App, Button, Empty, Input, Popconfirm, Tag, Tooltip } from "antd";
+import { App, Button, Empty, Input, Popconfirm, Select, Tag, Tooltip } from "antd";
 import { AlertTriangle, FolderPlus, RefreshCw, Send } from "lucide-react";
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import { octopThreadsApi, type OctopThread } from "@/api/modules/octopThreads";
 import { workApi, type Project, type ResultFile, type Turn } from "../mindpool/api";
+import ImportMinute from "../Minutes/ImportMinute";
 import "../i18n";
 import { submitTask } from "../TaskWorkbench/submitTask";
 import { toTaskCards } from "../TaskWorkbench/taskModel";
@@ -125,6 +126,17 @@ export default function ProjectsPage() {
     }
   };
 
+  const chooseModel = async (model: string) => {
+    if (!current) return;
+    try {
+      await workApi.setProjectModel(current.project_id, model);
+      await loadCurrent();
+      message.success(t("mindpool.projectModel.saved"));
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const cards = useMemo(
     () => (current ? toTaskCards(current.agent_id, threads) : []),
     [current, threads],
@@ -183,6 +195,22 @@ export default function ProjectsPage() {
                   <strong>{current.name}</strong>
                   <span className={styles.projectPath}>{current.path}</span>
                 </div>
+                {status?.policy?.models.length ? (
+                  <Tooltip title={t("mindpool.projectModel.hint")}>
+                    <Select
+                      size="small"
+                      style={{ width: 180 }}
+                      aria-label={t("mindpool.projectModel.label")}
+                      value={current.model ?? ""}
+                      onChange={(model: string) => void chooseModel(model)}
+                      options={[
+                        { value: "", label: t("mindpool.projectModel.default") },
+                        ...status.policy.models.map((m) => ({ value: m, label: m })),
+                      ]}
+                    />
+                  </Tooltip>
+                ) : null}
+                <ImportMinute projectId={current.project_id} onDone={() => void loadCurrent()} />
                 <Tooltip title={t("mindpool.projects.rescan")}>
                   <Button size="small" icon={<RefreshCw size={14} />} onClick={() => void loadCurrent(true)} />
                 </Tooltip>

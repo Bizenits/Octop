@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit
@@ -187,7 +189,7 @@ async def device_bundle(request: Request) -> Any:
         auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
-    policy, version, dept = rt.policy_for(auth.device.user_id, auth.device.mode)
+    policy, version, dept, sources = rt.explain_policy(auth.device.user_id, auth.device.mode)
     bundle = build_bundle(
         policy,
         version,
@@ -199,6 +201,11 @@ async def device_bundle(request: Request) -> Any:
     bundle["device"] = auth.device.public()
     bundle["user"] = {"id": auth.device.user_id, "label": rt.user_label(auth.device.user_id)}
     bundle["department"] = dept.name if dept else ""
+    # Where the department-level settings came from, so the employee can see why; a
+    # change there alone also gives the bundle a new revision.
+    bundle["sources"] = sources
+    raw = bundle["revision"] + json.dumps(sources, sort_keys=True, ensure_ascii=False)
+    bundle["revision"] = hashlib.sha256(raw.encode()).hexdigest()[:16]
     bundle["server_version"] = product_version()
     return bundle
 
@@ -689,6 +696,7 @@ def profile_for(rt: ServerRuntime, user_id: int, days: int, mode: str = "") -> d
         store.approved_counts(since).get(user_id, 0),
     )
     p.update({"user_id": user_id, "user_label": rt.user_label(user_id), "days": days})
+    p.update(store.knowledge_use(user_id, since))
     return p
 
 

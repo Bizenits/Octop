@@ -46,6 +46,13 @@ export interface ClientStatus {
     own_keys?: boolean;
     /** The department whose settings apply; empty: the company's. */
     department?: string;
+    calls_per_minute?: number;
+    /** Where department-level settings come from; empty from older servers. */
+    sources?: Record<string, SettingSource>;
+    /** Work mode: faint name and date across pages, and a top strip. */
+    watermark?: boolean;
+    banner?: boolean;
+    banner_text?: string;
     /** Connector kinds allowed in work mode; null: all. */
     connectors?: string[] | null;
     command_guard?: CommandGuard;
@@ -94,6 +101,8 @@ export interface Project {
   agent_id: string;
   alias: string;
   created_at: number;
+  /** Company model for this project; empty follows the default (batch 17). */
+  model?: string;
   folder_exists: boolean;
   agent_state: string;
   overview?: Overview | null;
@@ -157,6 +166,8 @@ export const workApi = {
     request<Project>("/mindpool/projects", json({ path, name: name || undefined })),
   project: (id: string, refresh = false) =>
     request<Project>(`/mindpool/projects/${enc(id)}${refresh ? "?refresh=true" : ""}`),
+  setProjectModel: (id: string, model: string) =>
+    request<Project>(`/mindpool/projects/${enc(id)}/model`, { ...json({ model }), method: "PUT" }),
   removeProject: (id: string) =>
     request<{ removed: boolean }>(`/mindpool/projects/${enc(id)}`, { method: "DELETE" }),
   turns: (id: string) => request<Turn[]>(`/mindpool/projects/${enc(id)}/turns`),
@@ -221,6 +232,10 @@ export interface WorkPolicy {
   daily_token_quota: number;
   /** Calls per person per minute; 0 means no limit (batch 16). */
   calls_per_minute?: number;
+  /** Work mode marks (batch 17). */
+  watermark?: boolean;
+  banner?: boolean;
+  banner_text?: string;
   record_level: RecordLevel;
   retention_days: number;
   redact_patterns: string[];
@@ -258,9 +273,48 @@ export interface PolicyOverride {
   models?: WorkPolicy["models"] | null;
   default_model?: string | null;
   daily_token_quota?: number | null;
+  calls_per_minute?: number | null;
   approval_tools?: string[] | null;
   connector_access?: "all" | "listed" | null;
   connectors?: string[] | null;
+}
+
+/** One person's own settings, over their departments (batch 17). */
+export interface PersonException {
+  note: string;
+  /** Last day it applies, YYYY-MM-DD; empty for no end. */
+  until: string;
+  work: PolicyOverride;
+  personal: PolicyOverride;
+}
+
+export interface PersonExceptionRow extends PersonException {
+  user_id: number;
+  label: string;
+  active: boolean;
+}
+
+/** Where a setting came from. */
+export type SettingSource =
+  | { kind: "company" }
+  | { kind: "department"; name: string }
+  | { kind: "person"; note?: string; until?: string };
+
+export interface EffectiveView {
+  user_id: number;
+  label: string;
+  mode: "work" | "personal";
+  department: string;
+  values: {
+    models: string[];
+    default_model: string;
+    daily_token_quota: number;
+    calls_per_minute: number;
+    approval_tools: string[];
+    connector_access: "all" | "listed";
+    connectors: string[];
+  };
+  sources: Record<string, SettingSource>;
 }
 
 export interface DepartmentConfig {
@@ -306,6 +360,9 @@ export type RobotKind = "feishu" | "wecom" | "dingtalk";
 
 export interface AlertSettings {
   send_personal: boolean;
+  /** Alert when this share of the last hour's model calls failed; 0 = off (batch 17). */
+  failure_percent?: number;
+  failure_min_calls?: number;
   robots: { id: string; kind: RobotKind; name: string; url_hint: string; has_secret: boolean }[];
 }
 
@@ -577,8 +634,24 @@ export interface TwinRow {
   refreshed_at: number;
 }
 
+/** Turns the next twin refresh would read (batch 17). */
+export interface TwinCandidates {
+  min_score: number;
+  limit: number;
+  candidates: {
+    record_id: string;
+    ts: number;
+    project: string;
+    question: string;
+    score: number;
+    task_type: string;
+    skipped: boolean;
+    eligible: boolean;
+  }[];
+}
+
 export interface TwinsView {
-  settings: { enabled: boolean };
+  settings: { enabled: boolean; min_score?: number };
   model_ready: boolean;
   groups: { id: string; name: string }[];
   users: { id: number; label: string }[];
@@ -627,6 +700,12 @@ export interface WorkProfile {
   weekly_scores: { week: string; avg: number; count: number }[];
   recent: { record_id: string; ts: number; task_type: string; score: number; reason: string }[];
   knowledge_approved: number;
+  /** Batch 17: answers that drew on company knowledge, and how colleagues used theirs. */
+  cited_turns?: number;
+  cited_titles?: { title: string; count: number }[];
+  reused?: number;
+  reused_by?: number;
+  reused_items?: { title: string; count: number }[];
 }
 
 export interface PeopleRow {
@@ -680,6 +759,13 @@ export const serverApi = {
     request<DepartmentsView>(`/mindpool/admin/departments/${enc(id)}`, put(config)),
   orderDepartments: (group_ids: string[]) =>
     request<DepartmentsView>("/mindpool/admin/departments/order", put({ group_ids })),
+  exceptions: () => request<{ exceptions: PersonExceptionRow[] }>("/mindpool/admin/exceptions"),
+  saveException: (userId: number, body: PersonException) =>
+    request<{ exceptions: PersonExceptionRow[] }>(`/mindpool/admin/exceptions/${userId}`, put(body)),
+  dropException: (userId: number) =>
+    request<{ exceptions: PersonExceptionRow[] }>(`/mindpool/admin/exceptions/${userId}`, { method: "DELETE" }),
+  effective: (userId: number, mode: "work" | "personal") =>
+    request<EffectiveView>(`/mindpool/admin/people/${userId}/effective?mode=${mode}`),
   saveCompanyQuota: (monthly_token_quota: number) =>
     request<DepartmentsView>("/mindpool/admin/company-quota", put({ monthly_token_quota })),
   knowledgeLog: (scope: "admin" | "me", limit: number, offset: number) =>
@@ -689,6 +775,8 @@ export const serverApi = {
   alerts: () => request<{ settings: AlertSettings; alerts: QuotaAlert[] }>("/mindpool/admin/alerts"),
   saveAlerts: (body: {
     send_personal: boolean;
+    failure_percent?: number;
+    failure_min_calls?: number;
     robots: { id?: string; kind: RobotKind; name: string; url?: string; secret?: string }[];
   }) => request<AlertSettings>("/mindpool/admin/alerts", put(body)),
   testRobot: (id: string) =>
@@ -714,8 +802,11 @@ export const serverApi = {
   shareTwin: (on: boolean) =>
     request<MyTwin>("/mindpool/me/twin/share", { method: on ? "POST" : "DELETE" }),
   twins: () => request<TwinsView>("/mindpool/admin/twins"),
-  saveTwinSettings: (enabled: boolean) =>
-    request<TwinsView>("/mindpool/admin/twins/settings", put({ enabled })),
+  saveTwinSettings: (settings: { enabled: boolean; min_score: number }) =>
+    request<TwinsView>("/mindpool/admin/twins/settings", put(settings)),
+  twinCandidates: () => request<TwinCandidates>("/mindpool/me/twin/candidates"),
+  chooseTwinCandidate: (recordId: string, use: boolean) =>
+    request<{ use: boolean }>(`/mindpool/me/twin/candidates/${recordId.split("/").map(enc).join("/")}`, put({ use })),
   twinContent: (userId: number) =>
     request<{ name: string; items: Omit<TwinItem, "id" | "enabled">[] }>(`/mindpool/admin/twins/${userId}`),
   decideTwinShare: (userId: number, approve: boolean, group_ids: string[]) =>

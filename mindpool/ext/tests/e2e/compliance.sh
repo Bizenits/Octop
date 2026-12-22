@@ -76,7 +76,7 @@ grep -o 'hitl_required\|interrupt[a-z_.]*\|approval[a-z_.]*' $ROOT/mem.out | sor
 
 # ── Two-step sign-in of local admins ──
 as $ADT -X PUT $ADM/access/mfa -d '{"require":true}' | j '"11 without my own second step:", d["error"]["message"] if "error" in d else d.get("detail")'
-export OCTOP_HOME=$ROOT/server
+export OCTOP_HOME=$ROOT/server; [ -s "$ROOT/server_db" ] && export OCTOP_DATABASE_URL=$(cat "$ROOT/server_db")
 "$OCTOP" user create boss2 --password 'Boss2-pass-123!' --role admin >/dev/null
 "$OCTOP" user create carol --password 'Carol-pass-123!' --role user >/dev/null
 "$OCTOP" user create dave --password 'Dave-pass-1234!' --role user >/dev/null

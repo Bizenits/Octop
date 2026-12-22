@@ -6,7 +6,7 @@ E=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$E/../../../.." && pwd)
 . "$E/env.sh"; AH="authorization: Bearer $ADT"; H="authorization: Bearer $WT"; J='content-type: application/json'
 A=$S/api/mindpool/admin
 j(){ python3 -c "import sys,json;d=json.load(sys.stdin);print($1)"; }
-OCTOP_HOME=/tmp/mp/server "$REPO/.venv/bin/octop" user create carol --password 'Carol-pass-123!' --role user >/dev/null 2>&1
+OCTOP_HOME=/tmp/mp/server env $( [ -s /tmp/mp/server_db ] && echo OCTOP_DATABASE_URL=$(cat /tmp/mp/server_db)) "$REPO/.venv/bin/octop" user create carol --password 'Carol-pass-123!' --role user >/dev/null 2>&1
 
 curl -s $W/api/mindpool/client/status -H "$H" | j '"1 alice computer:", d["status"]'
 curl -s $S/api/mindpool/device/status -o /dev/null -w "   quick check without token: HTTP %{http_code}\n"

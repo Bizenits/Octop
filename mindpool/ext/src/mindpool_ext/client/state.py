@@ -135,8 +135,15 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
             "upload_records": bundle.get("upload_records", True),
             "own_keys": bool(bundle.get("own_keys")),
             "department": bundle.get("department", ""),
+            "calls_per_minute": bundle.get("calls_per_minute", 0),
+            # Where the department-level settings come from (servers from 1.11.0).
+            "sources": bundle.get("sources") or {},
             "connectors": bundle.get("connectors"),
             "command_guard": bundle.get("command_guard", "warn"),
+            # Work mode, from servers 1.11.0: faint name across pages, and a top strip.
+            "watermark": bool(bundle.get("watermark", False)),
+            "banner": bool(bundle.get("banner", False)),
+            "banner_text": str(bundle.get("banner_text") or ""),
         }
         if bundle
         else None,

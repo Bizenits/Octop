@@ -8,7 +8,7 @@ import time
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 
 app = FastAPI()
 SEEN: list[dict[str, object]] = []
@@ -326,6 +326,58 @@ async def _chat(request: Request):  # type: ignore[no-untyped-def]
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+# ── Fake Feishu for Minutes (the server runs with MINDPOOL_FEISHU_BASE=…/feishu) ──
+FEISHU_CODES: dict[str, str] = {}
+
+
+@app.get("/feishu/open-apis/authen/v1/authorize")
+async def feishu_authorize(request: Request) -> RedirectResponse:
+    """The employee agrees at once: back to the server with a code."""
+    q = request.query_params
+    code = f"code-{len(FEISHU_CODES) + 1}"
+    FEISHU_CODES[code] = q["client_id"]
+    sep = "&" if "?" in q["redirect_uri"] else "?"
+    return RedirectResponse(f"{q['redirect_uri']}{sep}code={code}&state={q['state']}", 302)
+
+
+@app.post("/feishu/open-apis/authen/v2/oauth/token")
+async def feishu_token(request: Request) -> dict[str, object]:
+    body = await request.json()
+    if body.get("grant_type") == "authorization_code" and body.get("code") not in FEISHU_CODES:
+        return {"code": 20003, "error": "invalid_grant", "error_description": "bad code"}
+    return {
+        "code": 0,
+        "access_token": "u-feishu",
+        "expires_in": 7200,
+        "refresh_token": "r-feishu",
+        "refresh_token_expires_in": 2592000,
+        "scope": body.get("scope", ""),
+    }
+
+
+@app.get("/feishu/open-apis/authen/v1/user_info")
+async def feishu_user() -> dict[str, object]:
+    return {"code": 0, "data": {"name": "Alice（飞书）", "open_id": "ou_alice"}}
+
+
+@app.get("/feishu/open-apis/minutes/v1/minutes/{token}")
+async def feishu_minute(token: str, request: Request) -> JSONResponse:
+    if request.headers.get("authorization") != "Bearer u-feishu":
+        return JSONResponse({"code": 99991663, "msg": "invalid access token"}, status_code=400)
+    if token != "obcnweekly0001":
+        return JSONResponse({"code": 2091005, "msg": "permission deny"}, status_code=403)
+    return JSONResponse({"code": 0, "data": {"minute": {
+        "title": "周会：报价/交付", "url": f"https://acme.feishu.cn/minutes/{token}",
+        "create_time": "1797900000000",
+    }}})  # fmt: skip
+
+
+@app.get("/feishu/open-apis/minutes/v1/minutes/{token}/transcript")
+async def feishu_transcript(token: str) -> Response:
+    text = "00:00:01 Alice：本周先把报价发出去。\n00:00:09 Bob：交付周五前完成。\n"
+    return Response(content=text.encode(), media_type="text/plain; charset=utf-8")
 
 
 if __name__ == "__main__":

@@ -114,6 +114,8 @@ class Project:
     agent_id: str
     alias: str
     created_at: int
+    # A company model id for this project's expert; empty follows the default.
+    model: str = ""
 
     def public(self) -> dict[str, Any]:
         return asdict(self)
@@ -134,7 +136,8 @@ def load_projects() -> list[Project]:
     out = []
     for item in raw if isinstance(raw, list) else []:
         try:
-            out.append(Project(**{k: item[k] for k in Project.__dataclass_fields__}))
+            fields = Project.__dataclass_fields__
+            out.append(Project(**{k: item[k] for k in fields if k in item or k != "model"}))
         except (KeyError, TypeError):
             continue
     return out

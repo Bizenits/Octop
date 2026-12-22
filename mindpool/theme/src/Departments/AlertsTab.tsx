@@ -1,7 +1,7 @@
 /** Company server admin: quota alerts and the chat robots they go to. */
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { App, Button, Input, Select, Space, Switch, Table, Tag, Typography } from "antd";
+import { App, InputNumber, Button, Input, Select, Space, Switch, Table, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { serverApi, type QuotaAlert, type RobotKind } from "../mindpool/api";
 import "../i18n";
@@ -26,12 +26,14 @@ export default function AlertsTab() {
   const [alerts, setAlerts] = useState<QuotaAlert[]>([]);
   const [robots, setRobots] = useState<RobotDraft[]>([]);
   const [personal, setPersonal] = useState(false);
+  const [failure, setFailure] = useState({ percent: 20, minCalls: 20 });
 
   const load = useCallback(async () => {
     try {
       const v = await serverApi.alerts();
       setAlerts(v.alerts);
       setPersonal(v.settings.send_personal);
+      setFailure({ percent: v.settings.failure_percent ?? 20, minCalls: v.settings.failure_min_calls ?? 20 });
       setRobots(v.settings.robots.map((r) => ({ ...r, key: r.id, url: "", secret: "" })));
     } catch (err) {
       message.error(text(err));
@@ -49,6 +51,8 @@ export default function AlertsTab() {
     try {
       await serverApi.saveAlerts({
         send_personal: personal,
+        failure_percent: failure.percent,
+        failure_min_calls: failure.minCalls,
         robots: robots.map(({ id, kind, name, url, secret }) => ({ id, kind, name, url, secret })),
       });
       message.success(t("mindpool.alerts.saved"));
@@ -130,6 +134,26 @@ export default function AlertsTab() {
           <Switch checked={personal} onChange={setPersonal} aria-label={t("mindpool.alerts.sendPersonal")} />
           {t("mindpool.alerts.sendPersonal")}
           <Typography.Text type="secondary">{t("mindpool.alerts.sendPersonalHint")}</Typography.Text>
+        </Space>
+        <Space wrap>
+          {t("mindpool.alerts.failureLine")}
+          <InputNumber
+            min={0}
+            max={100}
+            addonAfter="%"
+            style={{ width: 120 }}
+            value={failure.percent}
+            onChange={(v) => setFailure({ ...failure, percent: v ?? 0 })}
+          />
+          {t("mindpool.alerts.failureMin")}
+          <InputNumber
+            min={1}
+            max={100000}
+            style={{ width: 120 }}
+            value={failure.minCalls}
+            onChange={(v) => setFailure({ ...failure, minCalls: v ?? 20 })}
+          />
+          <Typography.Text type="secondary">{t("mindpool.alerts.failureHint")}</Typography.Text>
         </Space>
         <Button type="primary" onClick={() => void save()}>
           {t("mindpool.alerts.save")}

@@ -18,7 +18,7 @@ from .channels import Breaker
 from .cluster import Cluster
 from .collab import Collab
 from .company_knowledge import CompanyKnowledge
-from .departments import CompanyQuota, Department, Departments, effective_policy
+from .departments import CompanyQuota, Department, Departments, explain_policy
 from .dlp import Dlp
 from .docsources import DocSources
 from .knowledge_log import KnowledgeLog
@@ -40,6 +40,9 @@ class ServerRuntime:
         self.cluster = Cluster(server.services.db)
         self.store.day_of = self.day_of
         self.departments = Departments(server)
+        from .minutes import Minutes
+
+        self.minutes = Minutes(self)
         self.alerts = Alerts(self)
         self.admin_log = AdminLog(self)
         self.knowledge_log = KnowledgeLog(self)
@@ -77,6 +80,7 @@ class ServerRuntime:
         self.store.backfill_daily(self.day_of)
         self.releases.ensure_schema()
         self.departments.store.ensure_schema()
+        self.minutes.ensure_schema()
         self.alerts.ensure_schema()
         self.admin_log.ensure_schema()
         self.knowledge_log.ensure_schema()
@@ -139,11 +143,28 @@ class ServerRuntime:
     def policy_for(
         self, user_id: int, mode: str = "work"
     ) -> tuple[WorkPolicy, int, Department | None]:
-        """The policy with this person's department settings, and their first department."""
+        """The policy with this person's exception and department settings, and their
+        first department."""
+        policy, version, dept, _ = self.explain_policy(user_id, mode)
+        return policy, version, dept
+
+    def explain_policy(
+        self, user_id: int, mode: str = "work"
+    ) -> tuple[WorkPolicy, int, Department | None, dict[str, dict[str, str]]]:
+        """``policy_for`` plus where each department-level setting came from."""
         base, version = self.policy(mode)
         mine = self.departments.of_user(user_id)
-        overrides = [d.config.personal if mode == "personal" else d.config.work for d in mine]
-        return effective_policy(base, overrides), version, (mine[0] if mine else None)
+
+        def pick(o: Any) -> Any:
+            return o.personal if mode == "personal" else o.work
+
+        layers: list[tuple[dict[str, str], Any]] = []
+        exc = self.departments.store.exception(user_id)
+        if exc is not None and exc.active(self.today()):
+            layers.append(({"kind": "person", "note": exc.note, "until": exc.until}, pick(exc)))
+        layers += [({"kind": "department", "name": d.name}, pick(d.config)) for d in mine]
+        policy, sources = explain_policy(base, layers)
+        return policy, version, (mine[0] if mine else None), sources
 
     def company_quota(self) -> CompanyQuota:
         body, _ = self.store.get_policy("company")

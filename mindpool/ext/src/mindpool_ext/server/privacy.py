@@ -36,12 +36,15 @@ DELETED = {
     "enrollments": ("mindpool_enrollments", ""),
     "tokens": ("mindpool_oauth_grants", ""),
     "twin": ("mindpool_twin_items", ""),
+    "twin_skips": ("mindpool_twin_skips", ""),
     "knowledge_access": ("mindpool_knowledge_access", ""),
     "dlp_events": ("mindpool_dlp_events", ""),
     "knowledge_not_adopted": ("mindpool_knowledge", " AND status <> 'approved'"),
     "feedback": ("mindpool_feedback", ""),
     "skill_submissions": ("mindpool_skill_submissions", ""),
     "archives": ("mindpool_archives", ""),
+    "exception": ("mindpool_person_exceptions", ""),
+    "feishu": ("mindpool_feishu_users", ""),
 }
 # What stays without the person.
 ANONYMISED = {

@@ -152,6 +152,15 @@ class WorkPolicy(BaseModel):
     notice_text: str = Field(
         default=DEFAULT_NOTICE, max_length=4000, description="What employees confirm before use."
     )
+    watermark: bool = Field(
+        default=True,
+        description="Work mode: the person's name and the date, faint, across the pages, so a "
+        "screenshot shows whose it is.",
+    )
+    banner: bool = Field(default=True, description="Work mode: a strip at the top of every page.")
+    banner_text: str = Field(
+        default="", max_length=200, description="Text of the strip; empty for the built-in one."
+    )
     refresh_seconds: int = Field(default=300, ge=30, le=86400)
     min_client_version: str = Field(default="0.1.0")
     lock_model_settings: bool = Field(
@@ -356,6 +365,7 @@ def build_bundle(
         "gateway": {"base_url": gateway_url, "models": [_public_route(r) for r in routes]},
         "default_model": default,
         "daily_token_quota": policy.daily_token_quota,
+        "calls_per_minute": policy.calls_per_minute,
         "record_level": policy.record_level,
         "redact_patterns": list(policy.redact_patterns),
         "notice": {"version": policy.notice_version, "text": policy.notice_text},
@@ -384,6 +394,9 @@ def _mode_fields(policy: WorkPolicy, user_id: int) -> dict[str, Any]:
             "connectors": list(policy.connectors) if policy.connector_access == "listed" else None,
             "command_guard": policy.command_guard,
             "command_rules": [r.model_dump() for r in policy.command_rules],
+            "watermark": policy.watermark,
+            "banner": policy.banner,
+            "banner_text": policy.banner_text,
         }
     own = policy.own_keys_for(user_id)
     return {

@@ -5,6 +5,7 @@ import { Alert, App, Button, Empty, Form, Input, Modal, Popconfirm, Select, Spac
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import { serverApi, type MyTwin, type TwinItem, type TwinKind } from "../mindpool/api";
+import TwinSources from "./TwinSources";
 import "../i18n";
 
 const KINDS: TwinKind[] = ["habit", "practice", "prompt", "template"];
@@ -108,6 +109,7 @@ export default function MyTwinPage() {
         >
           {t("mindpool.twin.refresh", { count: view.unread })}
         </Button>
+        <TwinSources disabled={frozen} onChanged={() => void run(serverApi.myTwin)} />
         <Button disabled={frozen} onClick={() => open({})}>
           {t("mindpool.twin.add")}
         </Button>

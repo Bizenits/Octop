@@ -11,6 +11,7 @@ import {
 } from "../mindpool/api";
 import ModelSelect from "./ModelSelect";
 import CompanyQuota from "./CompanyQuota";
+import ExceptionsPanel from "./ExceptionsPanel";
 import "../i18n";
 
 const text = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -40,7 +41,7 @@ function Own({
   return on ? <Form.Item label={head}>{children}</Form.Item> : <div style={{ marginBottom: 16 }}>{head}</div>;
 }
 
-function OverrideFields({
+export function OverrideFields({
   view,
   value,
   onChange,
@@ -84,6 +85,19 @@ function OverrideFields({
         />
       </Own>
       <Own
+        label={t("mindpool.dept.callsPerMinute")}
+        on={isSet(value.calls_per_minute)}
+        onToggle={(on) => set({ calls_per_minute: on ? 0 : null })}
+      >
+        <InputNumber
+          min={0}
+          max={10000}
+          style={{ width: 200 }}
+          value={value.calls_per_minute ?? 0}
+          onChange={(v) => set({ calls_per_minute: v ?? 0 })}
+        />
+      </Own>
+      <Own
         label={t("mindpool.dept.approvalTools")}
         on={isSet(value.approval_tools)}
         onToggle={(on) => set({ approval_tools: on ? ["delete"] : null })}
@@ -122,11 +136,12 @@ function OverrideFields({
 }
 
 /** Which settings a department changes, for the list. */
-function changes(o: PolicyOverride): string[] {
+export function changes(o: PolicyOverride): string[] {
   const names: [keyof PolicyOverride, string][] = [
     ["models", "models"],
     ["default_model", "defaultModel"],
     ["daily_token_quota", "dailyQuota"],
+    ["calls_per_minute", "callsPerMinute"],
     ["approval_tools", "approvalTools"],
     ["connector_access", "connectors"],
   ];
@@ -282,6 +297,7 @@ export default function DepartmentsTab() {
           </Form>
         ) : null}
       </Drawer>
+      {view ? <ExceptionsPanel view={view} /> : null}
     </>
   );
 }

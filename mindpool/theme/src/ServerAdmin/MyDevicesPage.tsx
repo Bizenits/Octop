@@ -1,7 +1,7 @@
 /** Company server: the signed-in employee's own computers. */
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { App, Button, Popconfirm, Table, Tag } from "antd";
+import { App, Button, Popconfirm, Table, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import AccessLog from "../Knowledge/AccessLog";
 import MyDlpPanel from "../Compliance/MyDlpPanel";
@@ -84,6 +84,12 @@ export default function MyDevicesPage() {
       />
       <MyDlpPanel />
       <MyAppsPanel />
+      <Typography.Title level={5} style={{ marginTop: 24 }}>
+        {t("mindpool.minutes.title")}
+      </Typography.Title>
+      <Typography.Paragraph type="secondary">
+        {t("mindpool.minutes.subtitle")} <a href="/mindpool/feishu">{t("mindpool.minutes.connect")}</a>
+      </Typography.Paragraph>
       <AccessLog scope="me" />
     </PageShell>
   );

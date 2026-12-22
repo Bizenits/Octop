@@ -13,7 +13,7 @@ from octop.infra.errors import ErrorCode, OctopError
 from .access import admin_user
 from .alerts import AlertSettings, send_robot
 from .changes import note
-from .departments import CompanyQuota, Department, DepartmentConfig
+from .departments import CompanyQuota, Department, DepartmentConfig, PersonException
 from .policy import DEFAULT_NOTICE, OLD_DEFAULT_NOTICES, connector_kinds, server_chat_models
 from .routes import page, people_overview, profile_for
 from .runtime import ServerRuntime
@@ -124,6 +124,76 @@ async def admin_put_department(
     if body.managers and not any(d.config.managers for d in before):
         _ask_again_for_managers(rt, int(user.id))
     return _departments_view(rt)
+
+
+def _exceptions_view(rt: ServerRuntime) -> list[dict[str, Any]]:
+    today = rt.today()
+    return [
+        {
+            "user_id": uid,
+            "label": rt.user_label(uid),
+            "active": exc.active(today),
+            **exc.model_dump(exclude_none=True),
+        }
+        for uid, exc in sorted(rt.departments.store.exceptions().items())
+    ]
+
+
+@admin.get("/exceptions", summary="People with their own settings, over their departments")
+async def admin_exceptions(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
+    return {"exceptions": _exceptions_view(_rt(request))}
+
+
+@admin.put("/exceptions/{user_id}", summary="Give one person their own settings")
+async def admin_put_exception(
+    user_id: int, body: PersonException, request: Request, user: Any = Depends(admin_user)
+) -> dict[str, Any]:
+    rt = _rt(request)
+    if rt.server.services.user_repo.get(user_id) is None:
+        raise HTTPException(404, "no such user")
+    rt.departments.store.put_exception(user_id, body, int(user.id))
+    return {"exceptions": _exceptions_view(rt)}
+
+
+@admin.delete("/exceptions/{user_id}", summary="Remove a person's own settings")
+async def admin_drop_exception(
+    user_id: int, request: Request, _: Any = Depends(admin_user)
+) -> dict[str, Any]:
+    rt = _rt(request)
+    if not rt.departments.store.drop_exception(user_id):
+        raise HTTPException(404, "no exception for this person")
+    return {"exceptions": _exceptions_view(rt)}
+
+
+def effective_view(rt: ServerRuntime, user_id: int, mode: str) -> dict[str, Any]:
+    """What applies to one person, and where each setting comes from."""
+    policy, version, dept, sources = rt.explain_policy(user_id, mode)
+    return {
+        "user_id": user_id,
+        "label": rt.user_label(user_id),
+        "mode": mode,
+        "version": version,
+        "department": dept.name if dept else "",
+        "values": {
+            "models": [m.id for m in policy.models],
+            "default_model": policy.default_model,
+            "daily_token_quota": policy.daily_token_quota,
+            "calls_per_minute": policy.calls_per_minute,
+            "approval_tools": policy.approval_tools,
+            "connector_access": policy.connector_access,
+            "connectors": policy.connectors,
+        },
+        "sources": sources,
+    }
+
+
+@admin.get("/people/{user_id}/effective", summary="What applies to one person, and from where")
+async def admin_effective(
+    user_id: int, request: Request, mode: str = "work", _: Any = Depends(admin_user)
+) -> dict[str, Any]:
+    if mode not in ("work", "personal"):
+        raise HTTPException(400, "mode is work or personal")
+    return effective_view(_rt(request), user_id, mode)
 
 
 @admin.get("/alerts", summary="Quota alerts and where they are sent")

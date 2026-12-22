@@ -11,6 +11,7 @@ import ReturnToGate from "../src/ModeSwitch/ReturnToGate";
 import { rememberReturnTo } from "../src/mindpool/returnTo";
 import DlpNotice from "../src/Compliance/DlpNotice";
 import NoticeGate from "../src/WorkRecords/NoticeGate";
+import WorkMarks from "../src/WorkMode/WorkMarks";
 
 let checked = false;
 
@@ -25,6 +26,7 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
         {children}
         <NoticeGate />
         <DlpNotice />
+        <WorkMarks />
       </ReturnToGate>
     </UpstreamAuthGuard>
   );

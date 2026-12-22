@@ -19,6 +19,12 @@ from .policy import ModelRoute, WorkPolicy
 from .store import now
 
 SCHEMA = (
+    """CREATE TABLE IF NOT EXISTS mindpool_person_exceptions (
+        user_id    BIGINT PRIMARY KEY,
+        body       TEXT NOT NULL DEFAULT '{}',
+        updated_at BIGINT NOT NULL,
+        updated_by BIGINT NOT NULL DEFAULT 0
+    )""",
     """CREATE TABLE IF NOT EXISTS mindpool_departments (
         user_group_id       TEXT PRIMARY KEY,
         priority            BIGINT NOT NULL DEFAULT 1000000,
@@ -39,6 +45,7 @@ class PolicyOverride(BaseModel):
     models: list[ModelRoute] | None = Field(default=None, max_length=200)
     default_model: str | None = Field(default=None, max_length=200)
     daily_token_quota: int | None = Field(default=None, ge=0)
+    calls_per_minute: int | None = Field(default=None, ge=0, le=10000)
     approval_tools: list[str] | None = Field(default=None, max_length=100)
     connector_access: Literal["all", "listed"] | None = Field(
         default=None, description="Set together with ``connectors``; work mode only."
@@ -57,6 +64,22 @@ class DepartmentConfig(BaseModel):
     )
     work: PolicyOverride = Field(default_factory=PolicyOverride)
     personal: PolicyOverride = Field(default_factory=PolicyOverride)
+
+
+class PersonException(BaseModel):
+    """Settings for one person that win over their departments and the company."""
+
+    note: str = Field(default="", max_length=200, description="Why, shown to admins.")
+    until: str = Field(
+        default="",
+        pattern=r"^(\d{4}-\d{2}-\d{2})?$",
+        description="Last day it applies (YYYY-MM-DD, server time zone); empty = no end.",
+    )
+    work: PolicyOverride = Field(default_factory=PolicyOverride)
+    personal: PolicyOverride = Field(default_factory=PolicyOverride)
+
+    def active(self, today: str) -> bool:
+        return not self.until or today <= self.until
 
 
 class CompanyQuota(BaseModel):
@@ -126,6 +149,40 @@ class DepartmentStore:
             )
         note_changes(old.model_dump(), config.model_dump())
 
+    # person exceptions
+    def exceptions(self) -> dict[int, PersonException]:
+        with self._db.connect() as conn:
+            found = conn.execute("SELECT user_id, body FROM mindpool_person_exceptions").fetchall()
+        return {
+            int(dict(r)["user_id"]): PersonException.model_validate(json.loads(dict(r)["body"]))
+            for r in found
+        }
+
+    def exception(self, user_id: int) -> PersonException | None:
+        with self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT body FROM mindpool_person_exceptions WHERE user_id = ?", (user_id,)
+            ).fetchone()
+        return PersonException.model_validate(json.loads(dict(row)["body"])) if row else None
+
+    def put_exception(self, target: int, body: PersonException, user_id: int) -> None:
+        old = self.exception(target) or PersonException()
+        with self._db.transaction() as conn:
+            conn.execute("DELETE FROM mindpool_person_exceptions WHERE user_id = ?", (target,))
+            conn.execute(
+                "INSERT INTO mindpool_person_exceptions(user_id, body, updated_at, updated_by) "
+                "VALUES (?, ?, ?, ?)",
+                (target, body.model_dump_json(exclude_none=True), now(), user_id),
+            )
+        note_changes(old.model_dump(), body.model_dump())
+
+    def drop_exception(self, target: int) -> bool:
+        with self._db.transaction() as conn:
+            cur = conn.execute(
+                "DELETE FROM mindpool_person_exceptions WHERE user_id = ?", (target,)
+            )
+            return bool(cur.rowcount)
+
     def set_order(self, group_ids: list[str], user_id: int) -> None:
         ts = now()
         with self._db.transaction() as conn:
@@ -142,18 +199,45 @@ class DepartmentStore:
                 )
 
 
+# Settings a department or a person exception can change, in the order they are shown.
+FIELDS = (
+    "models",
+    "default_model",
+    "daily_token_quota",
+    "calls_per_minute",
+    "approval_tools",
+    "connector_access",
+)
+
+
+def explain_policy(
+    base: WorkPolicy, layers: list[tuple[dict[str, str], PolicyOverride]]
+) -> tuple[WorkPolicy, dict[str, dict[str, str]]]:
+    """``base`` with each field from the first layer that sets it, and where each came from.
+
+    A layer is ``(source, override)``; a source is ``{"kind": "person"}``,
+    ``{"kind": "department", "name": …}``; fields nobody sets come from the company.
+    """
+    changes: dict[str, Any] = {}
+    sources: dict[str, dict[str, str]] = {f: {"kind": "company"} for f in FIELDS}
+    for source, o in layers:
+        for field in FIELDS:
+            if field in changes:
+                continue
+            value = getattr(o, field)
+            if value is None:
+                continue
+            changes[field] = value
+            if field == "connector_access":
+                changes["connectors"] = o.connectors or []
+            sources[field] = source
+    policy = base.model_copy(update=changes) if changes else base
+    return policy, sources
+
+
 def effective_policy(base: WorkPolicy, overrides: list[PolicyOverride]) -> WorkPolicy:
     """``base`` with each field replaced by the first override that sets it."""
-    changes: dict[str, Any] = {}
-    for o in overrides:
-        for field in ("models", "default_model", "daily_token_quota", "approval_tools"):
-            value = getattr(o, field)
-            if value is not None:
-                changes.setdefault(field, value)
-        if o.connector_access is not None and "connector_access" not in changes:
-            changes["connector_access"] = o.connector_access
-            changes["connectors"] = o.connectors or []
-    return base.model_copy(update=changes) if changes else base
+    return explain_policy(base, [({"kind": "department"}, o) for o in overrides])[0]
 
 
 class Departments:

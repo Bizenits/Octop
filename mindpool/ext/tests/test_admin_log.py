@@ -10,11 +10,15 @@ import pytest
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from mindpool_ext.server import (
+    collab_routes,
     compliance_routes,
     department_routes,
     mcp_routes,
+    ops_routes,
+    org_routes,
     privacy_routes,
     releases,
+    reliability_routes,
     routes,
     twin_routes,
 )
@@ -102,6 +106,10 @@ def test_every_admin_change_has_a_name_on_the_page():
         twin_routes,
         releases,
         compliance_routes,
+        org_routes,
+        ops_routes,
+        collab_routes,
+        reliability_routes,
     ):
         for route in module.admin.routes:
             for method in route.methods - {"GET", "HEAD"}:

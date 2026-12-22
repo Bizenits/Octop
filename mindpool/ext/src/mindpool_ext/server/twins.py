@@ -66,6 +66,13 @@ SCHEMA = (
         created_at BIGINT NOT NULL
     )""",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_twin_items ON mindpool_twin_items(user_id)",
+    # Records the person chose to keep out of their twin.
+    """CREATE TABLE IF NOT EXISTS mindpool_twin_skips (
+        user_id   BIGINT NOT NULL,
+        record_id TEXT NOT NULL,
+        ts        BIGINT NOT NULL,
+        PRIMARY KEY (user_id, record_id)
+    )""",
 )
 
 SYSTEM_PROMPT = """MINDPOOL_TWIN
@@ -89,6 +96,13 @@ class TwinError(Exception):
 
 class TwinSettings(BaseModel):
     enabled: bool = Field(default=False, description="Employees can build their own twin.")
+    min_score: int = Field(
+        default=0,
+        ge=0,
+        le=5,
+        description="Only read turns the analysis scored at least this; 0 = every turn. "
+        "When there are more than fit, the best scored come first either way.",
+    )
 
 
 class TwinItem(BaseModel):
@@ -281,6 +295,7 @@ class Twins:
             raise TwinError("正在整理，等它结束再删除")
         with self._db.transaction() as conn:
             conn.execute("DELETE FROM mindpool_twin_items WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM mindpool_twin_skips WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM mindpool_twins WHERE user_id = ?", (user_id,))
 
     # ── building from work records ────────────────────────────────────────
@@ -299,16 +314,64 @@ class Twins:
             return False
         return True
 
-    def _unread(self, user_id: int, since: int) -> list[dict[str, Any]]:
-        """The person's work-mode turns after ``since``, oldest first, with their text."""
+    def candidates(self, user_id: int, since: int) -> list[dict[str, Any]]:
+        """The person's work-mode turns after ``since`` with their score and whether the
+        next refresh reads them, best first."""
         rows = self._rt.analyzer.store.records_for(user_id, since + 1, "work")
-        rows.sort(key=lambda r: int(r["ts"]))
+        scores = {
+            a["record_id"]: a for a in self._rt.analyzer.store.assessments_for(user_id, since + 1)
+        }
+        skipped = self.skipped(user_id)
+        least = self.settings().min_score
         out = []
         for r in rows:
             body = blobstore.body_of(r.get("body"))
-            if body.get("question") and r.get("outcome") != "reverted":
-                out.append({**body, "ts": int(r["ts"])})
+            if not body.get("question") or r.get("outcome") == "reverted":
+                continue
+            a = scores.get(r["id"]) or {}
+            score = int(a.get("score") or 0)
+            out.append(
+                {
+                    **body,
+                    "record_id": r["id"],
+                    "ts": int(r["ts"]),
+                    "score": score,
+                    "task_type": a.get("task_type") or "",
+                    "skipped": r["id"] in skipped,
+                    "eligible": not least or score >= least,
+                }
+            )
+        out.sort(key=lambda c: (-c["score"], -c["ts"]))
         return out
+
+    def _unread(self, user_id: int, since: int) -> list[dict[str, Any]]:
+        """What the next refresh reads: chosen, eligible turns, best first up to the limit,
+        then oldest first."""
+        picked = [c for c in self.candidates(user_id, since) if c["eligible"] and not c["skipped"]][
+            :MAX_RECORDS
+        ]
+        picked.sort(key=lambda c: c["ts"])
+        return picked
+
+    def skipped(self, user_id: int) -> set[str]:
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                "SELECT record_id FROM mindpool_twin_skips WHERE user_id = ?", (user_id,)
+            ).fetchall()
+        return {str(dict(r)["record_id"]) for r in rows}
+
+    def choose(self, user_id: int, record_id: str, use: bool) -> None:
+        """Keep one of the person's own turns out of their twin, or let it in again."""
+        with self._db.transaction() as conn:
+            conn.execute(
+                "DELETE FROM mindpool_twin_skips WHERE user_id = ? AND record_id = ?",
+                (user_id, record_id),
+            )
+            if not use:
+                conn.execute(
+                    "INSERT INTO mindpool_twin_skips(user_id, record_id, ts) VALUES (?, ?, ?)",
+                    (user_id, record_id, now()),
+                )
 
     def unread_count(self, user_id: int) -> int:
         twin = self.get(user_id)

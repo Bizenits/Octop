@@ -17,6 +17,7 @@ from mindpool_ext.server import (
     compliance_routes,
     department_routes,
     mcp_routes,
+    ops_routes,
     org_routes,
     privacy_routes,
     releases,
@@ -48,6 +49,7 @@ MODULES = (
     releases,
     compliance_routes,
     org_routes,
+    ops_routes,
 )
 
 

@@ -11,6 +11,7 @@ import { workApi } from "../mindpool/api";
 import { cachedRole } from "../mindpool/role";
 import "../i18n";
 import ClientCatalogCard from "../Catalog/ClientCatalogCard";
+import ShareSkillsCard from "../Ops/ShareSkillsCard";
 import StatusBar from "./StatusBar";
 import { useWorkStatus } from "./useWorkStatus";
 import styles from "./work.module.less";
@@ -224,6 +225,7 @@ export default function WorkModePage() {
       {status && (s === "enrolled" || s === "offline") ? (
         <ClientCatalogCard status={status} onChange={reload} className={styles.card} />
       ) : null}
+      {status && s === "enrolled" ? <ShareSkillsCard className={styles.card} /> : null}
     </PageShell>
   );
 }

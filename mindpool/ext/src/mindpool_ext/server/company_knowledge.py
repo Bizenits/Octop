@@ -128,7 +128,11 @@ class CompanyKnowledge:
             docs=cited_documents(passages),
             found=bool(parts),
         )
-        return "\n\n---\n\n".join(parts) or NOTHING_FOUND
+        if not parts:
+            return NOTHING_FOUND
+        from .ops import CITE_HINT
+
+        return "\n\n---\n\n".join(parts) + CITE_HINT
 
     async def _passages(self, user_id: int, query: str, k: int) -> str:
         """Passages from the server's knowledge bases this person can see."""

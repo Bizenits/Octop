@@ -153,7 +153,16 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
             {
                 **{
                     k: i.get(k)
-                    for k in ("kind", "ref_id", "name", "description", "required", "note", "size")
+                    for k in (
+                        "kind",
+                        "ref_id",
+                        "name",
+                        "description",
+                        "required",
+                        "note",
+                        "size",
+                        "stage",
+                    )
                 },
                 "installed": f"{i.get('kind')}:{i.get('ref_id')}" in state.catalog_installed,
                 "up_to_date": (

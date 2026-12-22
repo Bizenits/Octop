@@ -66,6 +66,8 @@ export interface ClientCatalogItem {
   kind: CatalogKind;
   ref_id: string;
   name: string;
+  /** "pilot" while the company tries it with a few departments. */
+  stage?: "pilot" | "official";
   description: string;
   required: boolean;
   note: string;
@@ -301,7 +303,7 @@ export interface AlertSettings {
 export interface QuotaAlert {
   id: string;
   ts: number;
-  scope: "user" | "department" | "company" | "system";
+  scope: "user" | "department" | "company" | "system" | "catalog";
   label: string;
   period: string;
   threshold: number;
@@ -650,6 +652,9 @@ export interface CatalogItem {
   files: number;
   size: number;
   updated_at: number;
+  stage?: "pilot" | "official";
+  pilot_group_ids?: string[];
+  last_eval?: { status: string; passed: number; total: number; started_at: number } | null;
 }
 
 export interface CatalogView {

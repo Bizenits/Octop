@@ -93,6 +93,7 @@ class MindpoolExtension:
                 department_routes,
                 gateway,
                 mcp_routes,
+                ops_routes,
                 org_routes,
                 privacy_routes,
                 releases,
@@ -119,6 +120,8 @@ class MindpoolExtension:
             app.include_router(twin_routes.admin)
             app.include_router(org_routes.device)
             app.include_router(org_routes.admin)
+            app.include_router(ops_routes.device)
+            app.include_router(ops_routes.admin)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)

@@ -2,6 +2,16 @@
 
 基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b14 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。正式文档见 [manual/](manual/README.md)（产品概述、安装部署、管理员手册、员工手册、接口参考、安全与隐私、运维、常见问题、开发者指南），版本说明见 [CHANGELOG.md](CHANGELOG.md)，参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)，分批计划见 [ROADMAP.md](ROADMAP.md)。下面按批次记录每批做了什么、怎么验证、默认决定和限制。
 
+## 第十四批：运营与质量
+
+员工在项目“过程”里给回答点 👍 / 👎（差评写意见），分享自己电脑上的技能包给公司；管理端多了“运营总览”“回答反馈”“技能分享”三页，下发目录里每一项可以先放试点、写评测题并运行评测，通过后转为正式。检索公司知识的结果会提示 AI 标注【公司知识：标题】，工作记录和运营总览会统计引用。
+
+试用：`bash mindpool/ext/tests/e2e/up.sh && bash mindpool/ext/tests/e2e/enroll.sh && bash mindpool/ext/tests/e2e/ops.sh`。
+
+默认决定：回答评价和技能分享默认开；要评测通过 80% 才能从试点转为正式（没设置过试点的已有下发项照旧是正式）；评测用“分析”里选的模型。
+
+限制：评测只按关键词判定，语义好坏还要人看回答；引用标注靠 AI 按提示标，没标的不计；分享的技能包和员工本机的那份是两份，员工再改要重新分享。
+
 ## 第十三批：本地工作面增强
 
 项目右侧多了三栏：**过程**（每一轮 AI 用了哪些工具，进行中还是完成）、**搜索**（全文检索文件夹，含 Word、Excel、PowerPoint、PDF）、**定时任务**（到点让 AI 在这个项目里干活）。AI 在项目里多了两个工具：`search_project_files` 全文检索、`create_office_file` 新建 Word、Excel、PowerPoint；生成的文件在“成果”里标“Office”，可以删除。

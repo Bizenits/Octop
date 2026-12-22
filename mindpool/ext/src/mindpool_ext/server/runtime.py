@@ -19,6 +19,7 @@ from .departments import CompanyQuota, Department, Departments, effective_policy
 from .dlp import Dlp
 from .knowledge_log import KnowledgeLog
 from .oauth import OAuthStore
+from .ops import Ops
 from .orgsync import OrgSync
 from .policy import PersonalPolicy, WorkPolicy, with_check_notice
 from .privacy import PrivacyStore
@@ -50,6 +51,7 @@ class ServerRuntime:
         self.analyzer = Analyzer(self)
         self.twins = Twins(self)
         self.orgsync = OrgSync(self)
+        self.ops = Ops(self)
         self._http: httpx.AsyncClient | None = None
         self._purged_at = 0.0
 
@@ -71,6 +73,7 @@ class ServerRuntime:
         self.dlp.ensure_schema()
         self.spot_checks.ensure_schema()
         self.orgsync.ensure_schema()
+        self.ops.ensure_schema()
         if self.dlp.seed():
             self._announce_check()
         self.analyzer.start()
@@ -82,6 +85,7 @@ class ServerRuntime:
         await self.analyzer.stop()
         await self.spot_checks.stop()
         await self.orgsync.stop()
+        await self.ops.stop()
         await self.twins.stop()
         await self.alerts.stop()
         if self._http is not None:

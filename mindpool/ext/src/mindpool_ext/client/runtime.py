@@ -277,6 +277,22 @@ class ClientRuntime:
             raise RuntimeError(_message(resp, f"公司服务器返回 HTTP {resp.status_code}"))
         return str(resp.json().get("text") or "")
 
+    async def server_json(
+        self, method: str, path: str, body: dict[str, Any] | None = None, timeout: float = 30.0
+    ) -> Any:
+        """Call the company server with the device token; raises RuntimeError on refusal."""
+        if self._http is None or not self.state.device_token:
+            raise RuntimeError("这台电脑还没有完成入网")
+        resp = await self._http.request(
+            method, f"{self.server_url}{path}", json=body, headers=self._auth(), timeout=timeout
+        )
+        if resp.status_code >= 400:
+            fallback = f"公司服务器返回 HTTP {resp.status_code}"
+            with contextlib.suppress(ValueError, AttributeError):
+                fallback = str(resp.json().get("message") or fallback)
+            raise RuntimeError(_message(resp, fallback))
+        return resp.json()
+
     async def sync_bundle(self) -> None:
         assert self._http is not None
         try:

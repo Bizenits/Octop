@@ -824,8 +824,11 @@ class MindpoolStore:
             return None
         d = _row(r)
         body = json.loads(d.pop("body") or "{}")
+        from .ops import citations
+
         return {
             **body,
+            "citations": [{"title": t} for t in citations(str(body.get("answer") or ""))],
             "id": d["id"],
             "user_id": int(d["user_id"]),
             "device_id": d["device_id"],

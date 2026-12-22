@@ -142,6 +142,59 @@ async def catalog_install(
     return rt.view()
 
 
+@router.get("/skills/local", summary="Skill packages on this computer that can be shared")
+async def local_skills(request: Request, _: Any = Depends(current_user)) -> Any:
+    rt = _rt(request)
+    from_company = {
+        str(v.get("local_id")) for v in rt.state.catalog_installed.values() if v.get("local_id")
+    }
+    rows = [
+        r for r in rt.server.services.skill_package_repo.list_all() if str(r.id) not in from_company
+    ]
+    shared: list[dict[str, Any]] = []
+    if rt.mode == "work" and rt.state.device_token:
+        with contextlib.suppress(RuntimeError, httpx.HTTPError, ValueError):
+            got = await rt.server_json(
+                "GET", "/api/mindpool/device/skills/submissions", timeout=5.0
+            )
+            shared = list((got or {}).get("items") or [])
+    return {
+        "can_share": rt.mode == "work" and bool(rt.state.device_token),
+        "packages": [{"id": str(r.id), "name": r.name, "description": r.description} for r in rows],
+        "shared": shared,
+    }
+
+
+class ShareBody(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+@router.post("/skills/{package_id}/share", summary="Share a skill package with the company")
+async def share_skill(
+    package_id: str, body: ShareBody, request: Request, _: Any = Depends(current_user)
+) -> Any:
+    from .. import catalog as company_catalog
+
+    rt = _rt(request)
+    if rt.mode != "work":
+        return JSONResponse(
+            status_code=409, content={"message": "只有工作模式可以把技能分享给公司"}
+        )
+    try:
+        meta, files = await asyncio.to_thread(company_catalog.package_files, rt.server, package_id)
+        bundle = company_catalog.encode_bundle("skill_package", package_id, meta, files)
+    except LookupError:
+        return JSONResponse(status_code=404, content={"message": "找不到这个技能包"})
+    except ValueError as exc:
+        return JSONResponse(status_code=413, content={"message": str(exc)})
+    try:
+        return await rt.server_json(
+            "POST", "/api/mindpool/device/skills/submit", {"bundle": bundle, "note": body.note}
+        )
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return JSONResponse(status_code=502, content={"message": f"没能分享：{exc}"})
+
+
 class ConsentBody(BaseModel):
     version: int = Field(ge=1)
 
@@ -744,4 +797,78 @@ async def project_timeline(
             titles[tid] = str(getattr(row, "title", "") or "") if row else ""
         t["title"] = titles[tid]
     turns.reverse()
-    return {"agent_id": p.agent_id, "turns": turns}
+    await _attach_feedback(_rt(request), turns)
+    return {
+        "agent_id": p.agent_id,
+        "turns": turns,
+        "feedback": _rt(request).mode == "work" and bool(_rt(request).state.device_token),
+    }
+
+
+async def _attach_feedback(rt: ClientRuntime, turns: list[dict[str, Any]]) -> None:
+    """Each turn's rating from the company server, when this is an enrolled work instance."""
+    if rt.mode != "work" or not rt.state.device_token or not turns:
+        return
+    ids = sorted({t["thread_id"] for t in turns})
+    try:
+        got = await rt.server_json(
+            "POST", "/api/mindpool/device/feedback/mine", {"thread_ids": ids}, timeout=5.0
+        )
+    except (RuntimeError, httpx.HTTPError, ValueError):
+        return
+    marks = {(i["thread_id"], int(i["turn_at"])): i for i in (got or {}).get("items") or []}
+    for t in turns:
+        m = marks.get((t["thread_id"], int(t["started_at"])))
+        if m:
+            t["rating"] = m["rating"]
+            t["comment"] = m.get("comment") or ""
+
+
+class FeedbackBody(BaseModel):
+    thread_id: str = Field(min_length=1, max_length=200)
+    turn_at: int = Field(ge=0)
+    rating: str = Field(pattern="^(up|down|none)$")
+    comment: str = Field(default="", max_length=2000)
+
+
+@projects_router.post("/{project_id}/feedback", summary="Rate an answer for the company")
+async def project_feedback(
+    project_id: str, body: FeedbackBody, request: Request, _: Any = Depends(current_user)
+) -> Any:
+    from .records import timeline_turns
+
+    rt = _rt(request)
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    if rt.mode != "work":
+        return JSONResponse(
+            status_code=409, content={"message": "只有工作模式的回答可以评价给公司"}
+        )
+    db = rt.server.services.db
+    with db.connect() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT m.id, m.thread_id, m.role, m.message_id, m.created_at, m.message_json "
+                "FROM thread_messages m JOIN threads t ON t.thread_id = m.thread_id "
+                "WHERE t.agent_id = ? AND m.thread_id = ? ORDER BY m.id",
+                (p.agent_id, body.thread_id),
+            ).fetchall()
+        ]
+    turn = next((t for t in timeline_turns(rows) if t["started_at"] == body.turn_at), None)
+    if turn is None:
+        return JSONResponse(status_code=404, content={"message": "找不到这一轮对话"})
+    try:
+        return await rt.server_json(
+            "POST",
+            "/api/mindpool/device/feedback",
+            {
+                **body.model_dump(),
+                "question": turn["question"],
+                "answer": turn["answer"],
+                "project_name": p.name,
+            },
+        )
+    except (RuntimeError, httpx.HTTPError) as exc:
+        return JSONResponse(status_code=502, content={"message": f"没能提交评价：{exc}"})

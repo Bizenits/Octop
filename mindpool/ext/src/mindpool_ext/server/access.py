@@ -122,6 +122,19 @@ ROUTES: dict[str, set[str]] = {
     "POST /leavers/{user_id}/keep": {_S},
     "GET /health": {_S, _A},
     "GET /versions": {_S, _A, _B},
+    "GET /overview": {_S, _A, _B},
+    "GET /ops": {_B},
+    "PUT /ops": {_B},
+    "GET /feedback": {_B},
+    "POST /feedback/{fid}": {_B},
+    "GET /catalog/{kind}/{ref_id}/quality": {_B},
+    "PUT /catalog/{kind}/{ref_id}/stage": {_B},
+    "PUT /catalog/{kind}/{ref_id}/cases": {_B},
+    "POST /catalog/{kind}/{ref_id}/eval": {_B},
+    "GET /skill-submissions": {_B},
+    "GET /skill-submissions/{sid}": {_B},
+    "POST /skill-submissions/{sid}/approve": {_B},
+    "POST /skill-submissions/{sid}/reject": {_B},
 }
 
 

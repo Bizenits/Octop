@@ -44,6 +44,7 @@ def setting_defaults(name: str) -> dict[str, Any]:
     from .company_knowledge import KnowledgeSettings
     from .departments import CompanyQuota
     from .dlp import DlpSettings
+    from .ops import OpsSettings
     from .orgsync import FileDirectory, OrgSyncSettings
     from .policy import PersonalPolicy, WorkPolicy
     from .spotcheck import SpotCheckSettings
@@ -62,6 +63,7 @@ def setting_defaults(name: str) -> dict[str, Any]:
         "admin_mfa": MfaSettings,
         "orgsync": OrgSyncSettings,
         "orgsync_file": FileDirectory,
+        "ops": OpsSettings,
     }
     if name == "dlp":  # cannot be empty while on; saved when the server first starts
         return DlpSettings.model_construct().model_dump()

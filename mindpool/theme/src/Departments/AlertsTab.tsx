@@ -153,7 +153,7 @@ export default function AlertsTab() {
             title: t("mindpool.alerts.level"),
             key: "level",
             render: (_: unknown, a: QuotaAlert) =>
-              a.scope === "system" ? (
+              a.scope === "system" || a.scope === "catalog" ? (
                 "—"
               ) : (
               <>

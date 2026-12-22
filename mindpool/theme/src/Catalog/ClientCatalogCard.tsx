@@ -77,6 +77,7 @@ export default function ClientCatalogCard({
                     {i.name}
                     <Tag>{t(`mindpool.catalog.kind.${i.kind}`)}</Tag>
                     {i.required ? <Tag color="orange">{t("mindpool.catalog.required")}</Tag> : null}
+                    {i.stage === "pilot" ? <Tag color="purple">{t("mindpool.ops.pilot")}</Tag> : null}
                   </Space>
                 }
                 description={[i.description, i.note].filter(Boolean).join(" · ")}

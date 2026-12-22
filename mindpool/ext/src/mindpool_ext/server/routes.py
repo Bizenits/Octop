@@ -554,6 +554,7 @@ async def admin_record(
         viewer_id=int(viewer.id), owner_id=rec["user_id"], record_id=record_id, action="open"
     )
     rec["user_label"] = rt.user_label(rec["user_id"])
+    rec["citations"] = rt.ops.cite_known([c["title"] for c in rec.get("citations") or []])
     return rec
 
 
@@ -800,12 +801,14 @@ async def admin_profile(
 def _catalog_entries(rt: ServerRuntime, user_id: int) -> list[dict[str, Any]]:
     """Catalog entries for this person: everyone's, and their departments' own."""
     mine = {d.group_id for d in rt.departments.of_user(user_id)}
-    return [e for e in rt.store.catalog() if not e["group_ids"] or mine & set(e["group_ids"])]
+    return [e for e in rt.store.catalog() if rt.ops.visible(e, mine)]
 
 
 def _catalog_items(rt: ServerRuntime, user_id: int | None = None) -> list[dict[str, Any]]:
     """Published entries that still exist, with name, description and content hash."""
     items = []
+    stages = rt.ops.stages()
+    evals = rt.ops.last_evals() if user_id is None else {}
     for entry in rt.store.catalog() if user_id is None else _catalog_entries(rt, user_id):
         try:
             meta, files = company_catalog.read_item(rt.server, entry["kind"], entry["ref_id"])
@@ -824,8 +827,13 @@ def _catalog_items(rt: ServerRuntime, user_id: int | None = None) -> list[dict[s
                 "files": len(files),
                 "size": sum(len(d) for _, d in files),
                 "updated_at": entry["updated_at"],
+                "stage": stages.get((entry["kind"], entry["ref_id"]), {}).get("stage", "official"),
             }
         )
+        if user_id is None:
+            st = stages.get((entry["kind"], entry["ref_id"])) or {}
+            items[-1]["pilot_group_ids"] = st.get("pilot_group_ids", [])
+            items[-1]["last_eval"] = evals.get((entry["kind"], entry["ref_id"]))
     items.sort(key=lambda i: (not i["required"], i["name"]))
     return items
 
@@ -933,4 +941,5 @@ async def admin_delete_catalog(
 ) -> dict[str, Any]:
     rt = _rt(request)
     rt.store.delete_catalog(kind, ref_id)
+    rt.ops.forget_item(kind, ref_id)
     return {"items": _catalog_items(rt)}

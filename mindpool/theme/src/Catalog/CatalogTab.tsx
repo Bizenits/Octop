@@ -2,7 +2,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from "antd";
-import { serverApi, type CatalogKind, type CatalogView } from "../mindpool/api";
+import { serverApi, type CatalogKind, type CatalogItem, type CatalogView } from "../mindpool/api";
+import QualityDrawer from "../Ops/QualityDrawer";
+import { passRate } from "../Ops/api";
 import "../i18n";
 
 interface Row {
@@ -14,6 +16,8 @@ interface Row {
   required: boolean;
   note: string;
   group_ids: string[];
+  stage: "pilot" | "official";
+  last_eval: CatalogItem["last_eval"];
 }
 
 export default function CatalogTab() {
@@ -21,6 +25,7 @@ export default function CatalogTab() {
   const { message } = App.useApp();
   const [view, setView] = useState<CatalogView | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [quality, setQuality] = useState<Row | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -37,7 +42,7 @@ export default function CatalogTab() {
   const rows = (kind: CatalogKind): Row[] =>
     (view?.available[kind] ?? []).map((a) => {
       const item = view?.items.find((i) => i.kind === kind && i.ref_id === a.ref_id);
-      return { kind, ...a, published: !!item, required: !!item?.required, note: item?.note ?? "", group_ids: item?.group_ids ?? [] };
+      return { kind, ...a, published: !!item, required: !!item?.required, note: item?.note ?? "", group_ids: item?.group_ids ?? [], stage: item?.stage ?? "official", last_eval: item?.last_eval ?? null };
     });
 
   const put = async (r: Row, required: boolean, groups = r.group_ids) => {
@@ -74,9 +79,15 @@ export default function CatalogTab() {
           width: 120,
           render: (_: unknown, r: Row) =>
             r.published ? (
-              <Tag color={r.required ? "orange" : "green"}>
-                {t(r.required ? "mindpool.catalog.required" : "mindpool.catalog.optional")}
-              </Tag>
+              <Space size={2} wrap>
+                <Tag color={r.required ? "orange" : "green"}>
+                  {t(r.required ? "mindpool.catalog.required" : "mindpool.catalog.optional")}
+                </Tag>
+                {r.stage === "pilot" ? <Tag color="purple">{t("mindpool.ops.pilot")}</Tag> : null}
+                {r.last_eval && r.last_eval.status === "ok" ? (
+                  <Tag title={t("mindpool.ops.lastEval")}>{passRate(r.last_eval)}%</Tag>
+                ) : null}
+              </Space>
             ) : (
               <Tag>{t("mindpool.catalog.notPublished")}</Tag>
             ),
@@ -114,7 +125,7 @@ export default function CatalogTab() {
         {
           title: "",
           key: "act",
-          width: 280,
+          width: 360,
           render: (_: unknown, r: Row) => (
             <Space size={4}>
               {r.published ? (
@@ -128,6 +139,9 @@ export default function CatalogTab() {
                   />
                   <Button size="small" onClick={() => void put(r, r.required)}>
                     {t("mindpool.catalog.saveNote")}
+                  </Button>
+                  <Button size="small" onClick={() => setQuality(r)}>
+                    {t("mindpool.ops.quality")}
                   </Button>
                   <Popconfirm title={t("mindpool.catalog.unpublishConfirm")} onConfirm={() => void remove(r)}>
                     <Button size="small" type="link" danger>
@@ -161,6 +175,16 @@ export default function CatalogTab() {
         {t("mindpool.catalog.experts")}
       </Typography.Title>
       {table("expert")}
+      {quality ? (
+        <QualityDrawer
+          item={quality}
+          groups={view?.groups ?? []}
+          onClose={(changed) => {
+            setQuality(null);
+            if (changed) void load();
+          }}
+        />
+      ) : null}
     </>
   );
 }

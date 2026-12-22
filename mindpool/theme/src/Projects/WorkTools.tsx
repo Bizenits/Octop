@@ -7,6 +7,7 @@ import { request } from "@/api/request";
 import { octopCronApi } from "@/api/modules/cronjob";
 import type { OctopCronRow } from "@/api/types/cronjob";
 import type { Project } from "../mindpool/api";
+import { opsApi } from "../Ops/api";
 import "../i18n";
 import styles from "./projects.module.less";
 
@@ -21,10 +22,13 @@ export interface TimelineTurn {
   started_at: number;
   ended_at: number;
   steps: { id: string; tool: string; args: string; status: "running" | "done" | "error"; at: number }[];
+  rating?: "up" | "down";
+  comment?: string;
 }
 
 export const toolsApi = {
-  timeline: (id: string) => request<{ turns: TimelineTurn[] }>(`/mindpool/projects/${enc(id)}/timeline?limit=10`),
+  timeline: (id: string) =>
+    request<{ turns: TimelineTurn[]; feedback?: boolean }>(`/mindpool/projects/${enc(id)}/timeline?limit=10`),
   search: (id: string, q: string) =>
     request<{ hits: { path: string; snippet: string }[] }>(`/mindpool/projects/${enc(id)}/search?q=${enc(q)}`),
   removeOffice: (id: string, path: string) =>
@@ -39,10 +43,16 @@ const STEP_COLOR = { running: "blue", done: "green", error: "red" } as const;
 
 export function TimelinePanel({ project, onOpenChat }: { project: Project; onOpenChat?: (threadId: string) => void }) {
   const { t } = useTranslation();
+  const { message } = App.useApp();
   const [turns, setTurns] = useState<TimelineTurn[] | null>(null);
+  const [canRate, setCanRate] = useState(false);
+  const [rating, setRating] = useState<TimelineTurn | null>(null);
+  const [comment, setComment] = useState("");
   const load = useCallback(async () => {
     try {
-      setTurns((await toolsApi.timeline(project.project_id)).turns);
+      const got = await toolsApi.timeline(project.project_id);
+      setTurns(got.turns);
+      setCanRate(!!got.feedback);
     } catch {
       setTurns([]);
     }
@@ -53,6 +63,17 @@ export function TimelinePanel({ project, onOpenChat }: { project: Project; onOpe
     const timer = window.setInterval(() => void load(), 5000);
     return () => window.clearInterval(timer);
   }, [load]);
+  const rate = async (turn: TimelineTurn, value: "up" | "down" | "none", text = "") => {
+    try {
+      await opsApi.rate(project.project_id, { thread_id: turn.thread_id, turn_at: turn.started_at, rating: value, comment: text });
+      message.success(t("mindpool.ops.rated"));
+      setRating(null);
+      setComment("");
+      await load();
+    } catch (err) {
+      message.error(errorText(err));
+    }
+  };
   if (!turns) return null;
   if (!turns.length) return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("mindpool.projectTools.noTimeline")} />;
   return (
@@ -72,6 +93,30 @@ export function TimelinePanel({ project, onOpenChat }: { project: Project; onOpe
                 <Button size="small" type="link" onClick={() => onOpenChat(turn.thread_id)}>
                   {t("mindpool.projectTools.openChat")}
                 </Button>
+              ) : null}
+              {canRate && !running && turn.answer ? (
+                <>
+                  <Button
+                    size="small"
+                    type={turn.rating === "up" ? "primary" : "text"}
+                    title={t("mindpool.ops.rateUp")}
+                    onClick={() => void rate(turn, turn.rating === "up" ? "none" : "up")}
+                  >
+                    👍
+                  </Button>
+                  <Button
+                    size="small"
+                    type={turn.rating === "down" ? "primary" : "text"}
+                    danger={turn.rating === "down"}
+                    title={t("mindpool.ops.rateDown")}
+                    onClick={() => {
+                      setComment(turn.comment ?? "");
+                      setRating(turn);
+                    }}
+                  >
+                    👎
+                  </Button>
+                </>
               ) : null}
             </div>
             {turn.steps.length ? (
@@ -94,6 +139,14 @@ export function TimelinePanel({ project, onOpenChat }: { project: Project; onOpe
           </div>
         );
       })}
+      <Modal
+        open={!!rating}
+        title={t("mindpool.ops.rateDown")}
+        onOk={() => rating && void rate(rating, "down", comment)}
+        onCancel={() => setRating(null)}
+      >
+        <Input.TextArea rows={3} value={comment} placeholder={t("mindpool.ops.rateComment")} onChange={(e) => setComment(e.target.value)} />
+      </Modal>
     </div>
   );
 }

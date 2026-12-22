@@ -18,6 +18,9 @@ import {
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import AccessTab from "../Compliance/AccessTab";
+import OverviewTab from "../Ops/OverviewTab";
+import FeedbackTab from "../Ops/FeedbackTab";
+import SubmissionsTab from "../Ops/SubmissionsTab";
 import HealthTab from "../Org/HealthTab";
 import OrgTab from "../Org/OrgTab";
 import AuditTab from "../Compliance/AuditTab";
@@ -307,6 +310,7 @@ export default function AdminPage() {
   if (!access) return null;
   const may = (...duties: Duty[]) => duties.some((d) => access.duties.includes(d));
   const all: { key: string; label: string; for: Duty[]; children: React.ReactNode }[] = [
+    { key: "overview", label: t("mindpool.ops.overviewTab"), for: ["system", "audit", "business"], children: <OverviewTab /> },
     { key: "health", label: t("mindpool.health.tab"), for: ["system", "audit"], children: <HealthTab /> },
     { key: "devices", label: t("mindpool.admin.tabs.devices"), for: ["system", "audit", "business"], children: devicesTab },
     { key: "policy", label: t("mindpool.admin.tabs.policy"), for: ["system"], children: policyTab },
@@ -324,6 +328,8 @@ export default function AdminPage() {
     },
     { key: "insights", label: t("mindpool.admin.tabs.insights"), for: ["business"], children: <InsightsTab /> },
     { key: "catalog", label: t("mindpool.admin.tabs.catalog"), for: ["business"], children: <CatalogTab /> },
+    { key: "submissions", label: t("mindpool.ops.submissionsTab"), for: ["business"], children: <SubmissionsTab /> },
+    { key: "feedback", label: t("mindpool.ops.feedbackTab"), for: ["business"], children: <FeedbackTab /> },
     { key: "twins", label: t("mindpool.twin.tab"), for: ["business"], children: <TwinsTab /> },
     {
       key: "dlp",

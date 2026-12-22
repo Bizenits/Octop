@@ -76,6 +76,9 @@ function modeToggleItem(): NavItem {
   };
 }
 
+/** Personal mode connected with a company account: the same page, named for what it is there. */
+const connectNavItem: NavItem = { ...workNavItem, labelKey: "mindpool.nav.connect" };
+
 /** The keys the sidebar customizer must never see (the server rejects them). */
 export const MINDPOOL_NAV_KEYS = new Set([
   WORKBENCH_NAV_KEY,
@@ -94,6 +97,7 @@ export function mindpoolNavItems(
 ): NavItem[] {
   const mode = desktop ? [modeToggleItem()] : [];
   if (role === "work") return [...mode, projectsNavItem, workbenchNavItem, workNavItem];
+  if (role === "personal") return [...mode, workbenchNavItem, connectNavItem];
   if (role === "server")
     return user?.role === "admin"
       ? [workbenchNavItem, recordsNavItem, profileNavItem, adminNavItem]

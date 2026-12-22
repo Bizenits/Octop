@@ -1,7 +1,8 @@
-"""Work policy: what an enrolled work instance may use, and how it reports.
+"""Policies: what an enrolled instance may use, and how it reports.
 
-The admin edits one ``default`` policy. The bundle a device downloads is the
-policy plus the resolved model list and the gateway address.
+The admin edits a ``default`` policy for work mode and a ``personal`` policy
+for personal mode. The bundle a device downloads is its mode's policy plus the
+resolved model list and the gateway address.
 """
 
 from __future__ import annotations
@@ -17,6 +18,12 @@ DEFAULT_NOTICE = (
     "工作模式会把你的工作过程记录到公司服务器：每次向 AI 提的问题、AI 的回答和思考过程、"
     "用到的工具，以及 AI 新建或修改的文件内容。上传前会在本机去掉密钥、密码、证件号和银行卡号。"
     "这些记录用于公司知识积累、经验沉淀和工作能力评估的参考，你本人可以随时查看自己的记录。"
+)
+
+DEFAULT_PERSONAL_NOTICE = (
+    "个人模式用公司账号连接公司服务器后，公司模型的用量（时间、模型、用了多少）会上报公司，"
+    "用来按你的个人额度计量。个人模式的对话和文件留在你自己的电脑上；"
+    "只有公司开启了个人模式过程回收时，才会按这里写明的范围上传，开启前会再请你确认。"
 )
 
 # Fields copied from a server model entry into the bundle, so the work instance
@@ -91,6 +98,42 @@ class WorkPolicy(BaseModel):
         return out
 
 
+class PersonalPolicy(WorkPolicy):
+    """Personal mode connected with a company account.
+
+    Company models only, through the gateway and a separate quota, unless the
+    admin lets everyone or named people add their own model keys. Usage is
+    reported either way; work records only when ``upload_records`` is on.
+    """
+
+    record_level: RecordLevel = Field(
+        default="summary", description="What each record keeps when records are uploaded."
+    )
+    upload_records: bool = Field(
+        default=False, description="Upload personal-mode records (usage is always reported)."
+    )
+    notice_text: str = Field(
+        default=DEFAULT_PERSONAL_NOTICE,
+        max_length=4000,
+        description="What employees confirm before personal mode is used.",
+    )
+    approval_tools: list[str] = Field(
+        default_factory=list,
+        description="Tools that wait for the employee's approval on every call.",
+    )
+    allow_own_keys: bool = Field(
+        default=False, description="Everyone may add their own model keys in personal mode."
+    )
+    own_key_users: list[int] = Field(
+        default_factory=list,
+        max_length=1000,
+        description="People who may add their own model keys in personal mode.",
+    )
+
+    def own_keys_for(self, user_id: int) -> bool:
+        return self.allow_own_keys or user_id in self.own_key_users
+
+
 def _is_openai_protocol(kind: str) -> bool:
     from octop.infra.agents.providers.store import KIND_TO_PROTOCOL
 
@@ -135,7 +178,11 @@ def resolve_routes(policy: WorkPolicy, provider_rows: list[Any]) -> list[dict[st
 
 
 def build_bundle(
-    policy: WorkPolicy, version: int, provider_rows: list[Any], gateway_url: str
+    policy: WorkPolicy,
+    version: int,
+    provider_rows: list[Any],
+    gateway_url: str,
+    user_id: int = 0,
 ) -> dict[str, Any]:
     routes = resolve_routes(policy, provider_rows)
     ids = [r["id"] for r in routes]
@@ -152,6 +199,20 @@ def build_bundle(
         "min_client_version": policy.min_client_version,
         "lock_model_settings": policy.lock_model_settings,
         "approval_tools": list(policy.approval_tools),
+        **_mode_fields(policy, user_id),
+    }
+
+
+def _mode_fields(policy: WorkPolicy, user_id: int) -> dict[str, Any]:
+    if not isinstance(policy, PersonalPolicy):
+        return {"mode": "work", "upload_records": True, "own_keys": False}
+    own = policy.own_keys_for(user_id)
+    return {
+        "mode": "personal",
+        "upload_records": policy.upload_records,
+        "own_keys": own,
+        # Company models only, unless this person may bring their own keys.
+        "lock_model_settings": not own,
     }
 
 

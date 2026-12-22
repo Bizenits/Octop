@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 from fastapi import Request
 
-from .policy import WorkPolicy
+from .policy import PersonalPolicy, WorkPolicy
 from .store import MindpoolStore
 
 
@@ -47,7 +47,11 @@ class ServerRuntime:
             self._http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
         return self._http
 
-    def policy(self) -> tuple[WorkPolicy, int]:
+    def policy(self, mode: str = "work") -> tuple[WorkPolicy, int]:
+        """The policy for ``mode``: work (``default``) or personal."""
+        if mode == "personal":
+            body, version = self.store.get_policy("personal")
+            return (PersonalPolicy.model_validate(body) if body else PersonalPolicy()), version
         body, version = self.store.get_policy()
         return (WorkPolicy.model_validate(body) if body else WorkPolicy()), version
 
@@ -57,8 +61,9 @@ class ServerRuntime:
         if t - self._purged_at < 3600:
             return
         self._purged_at = t
-        policy, _ = self.policy()
-        self.store.purge_records(policy.retention_days)
+        for mode in ("work", "personal"):
+            policy, _ = self.policy(mode)
+            self.store.purge_records(policy.retention_days, mode)
 
     def provider_rows(self) -> list[Any]:
         rows: list[Any] = self.server.services.provider_repo.list_all()

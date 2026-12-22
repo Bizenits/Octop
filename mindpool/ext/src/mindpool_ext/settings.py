@@ -16,8 +16,16 @@ from typing import Literal
 
 logger = logging.getLogger(__name__)
 
-Role = Literal["server", "work"]
-ROLES: tuple[Role, ...] = ("server", "work")
+Role = Literal["server", "work", "personal"]
+ROLES: tuple[Role, ...] = ("server", "work", "personal")
+# Roles that connect to a company server as a device.
+CLIENT_ROLES: tuple[Role, ...] = ("work", "personal")
+MODE_LABELS = {"work": "工作模式", "personal": "个人模式"}
+
+
+def mode_label() -> str:
+    """工作模式 or 个人模式, for messages a client shows."""
+    return MODE_LABELS.get(load_settings().role or "", "工作模式")
 
 
 def octop_home() -> Path:

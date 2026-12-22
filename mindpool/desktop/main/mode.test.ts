@@ -53,3 +53,15 @@ test("work mode gets its own home and role; personal mode drops them", () => {
   assert.equal(personal.MINDPOOL_ROLE, undefined);
   assert.equal("MINDPOOL_ROLE" in personal, true);
 });
+
+test("personal mode connects with the company account when a server is set", () => {
+  const preset = { server_url: "https://ai.example.com" };
+  const personal = modeEnv("personal", { home: "/home/a", env: {}, preset });
+  assert.equal("OCTOP_HOME" in personal, false);
+  assert.equal(personal.MINDPOOL_ROLE, "personal");
+  assert.equal(personal.MINDPOOL_SERVER_URL, "https://ai.example.com");
+  const off = modeEnv("personal", { home: "/home/a", env: {}, preset: { ...preset, personal_connect: false } });
+  assert.equal(off.MINDPOOL_ROLE, undefined);
+  assert.equal(off.MINDPOOL_SERVER_URL, undefined);
+  assert.equal(parsePreset('{"personal_connect":false}').personal_connect, false);
+});

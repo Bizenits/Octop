@@ -19,7 +19,7 @@ export type WorkStatus =
   | "upgrade_required";
 
 export interface ClientStatus {
-  role: "work";
+  role: "work" | "personal";
   server_url: string;
   /** The address came from the installer or environment and cannot be changed here. */
   server_locked?: boolean;
@@ -40,6 +40,10 @@ export interface ClientStatus {
     daily_token_quota: number;
     record_level: string;
     lock_model_settings: boolean;
+    /** Personal mode: work records go to the company only when this is on. */
+    upload_records?: boolean;
+    /** Personal mode: this person may add their own model keys. */
+    own_keys?: boolean;
   } | null;
   /** What the company records in work mode; AI stays off until it is confirmed. */
   notice?: { version: number; text: string; confirmed: number; pending: boolean } | null;
@@ -193,6 +197,8 @@ export interface Device {
   created_at: number;
   last_seen_at: number;
   revoked_at: number;
+  /** Which mode on that computer connected. */
+  mode?: "work" | "personal";
 }
 
 export interface WorkPolicy {
@@ -210,6 +216,20 @@ export interface WorkPolicy {
   approval_tools: string[];
 }
 
+export interface PersonalPolicy extends WorkPolicy {
+  upload_records: boolean;
+  allow_own_keys: boolean;
+  own_key_users: number[];
+}
+
+export interface PersonalPolicyView {
+  version: number;
+  policy: PersonalPolicy;
+  resolved_models: { id: string; provider: string; model: string; name?: string }[];
+  available_models: { provider: string; model: string; name?: string }[];
+  users: { id: number; label: string }[];
+}
+
 export interface PolicyView {
   version: number;
   policy: WorkPolicy;
@@ -222,6 +242,7 @@ export interface UsageRow {
   user_label: string;
   project_alias: string;
   model: string;
+  mode?: "work" | "personal";
   calls: number;
   input_tokens: number;
   output_tokens: number;
@@ -535,6 +556,9 @@ export const serverApi = {
   policy: () => request<PolicyView>("/mindpool/admin/policy"),
   savePolicy: (p: WorkPolicy) =>
     request<{ version: number }>("/mindpool/admin/policy", { ...json(p), method: "PUT" }),
+  personalPolicy: () => request<PersonalPolicyView>("/mindpool/admin/policy/personal"),
+  savePersonalPolicy: (p: PersonalPolicy) =>
+    request<{ version: number }>("/mindpool/admin/policy/personal", { ...json(p), method: "PUT" }),
   usage: (days: number) =>
     request<{ days: number; rows: UsageRow[] }>(`/mindpool/admin/usage?days=${days}`),
   sessions: () => request<SessionRow[]>("/mindpool/admin/sessions"),

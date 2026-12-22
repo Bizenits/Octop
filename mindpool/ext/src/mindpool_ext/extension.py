@@ -60,7 +60,7 @@ class MindpoolExtension:
             from .server.runtime import ServerRuntime
 
             self._server_rt = ServerRuntime(server)
-        elif role == "work" and self._client_rt is None:
+        elif role in ("work", "personal") and self._client_rt is None:
             from .client.runtime import ClientRuntime
             from .client.upstream_fixes import install_bootstrap_marker_fix
 
@@ -95,7 +95,7 @@ class MindpoolExtension:
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)
-        elif role == "work":
+        elif role in ("work", "personal"):
             from .client import routes as client_routes
 
             app.state.mindpool_client = self._client_rt
@@ -105,7 +105,7 @@ class MindpoolExtension:
             app.include_router(client_routes.projects_router)
             app.include_router(relay.router)
             client_routes.install_lock_middleware(app, self._client_rt)
-        logger.info("mindpool %s: role=%s", __version__, role or "off (personal)")
+        logger.info("mindpool %s: role=%s", __version__, role or "off (plain personal)")
 
     def public_paths(self) -> PublicPaths:
         exact = ["/api/mindpool/info"]
@@ -113,7 +113,7 @@ class MindpoolExtension:
         if self.settings.role == "server":
             exact += ["/api/mindpool/enroll/start", "/api/mindpool/enroll/poll"]
             prefixes += ["/api/mindpool/device/", "/api/mindpool/gw/", "/api/mindpool/desktop/"]
-        elif self.settings.role == "work":
+        elif self.settings.role in ("work", "personal"):
             # The relay checks its own key and only answers loopback callers.
             prefixes += ["/api/mindpool/client/relay/"]
             exact += ["/api/mindpool/client/sso/callback"]

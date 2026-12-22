@@ -45,7 +45,7 @@ def authenticate_device(request: Request, rt: ServerRuntime) -> DeviceAuth:
     if not rt.user_active(device.user_id):
         raise DeviceAuthError(403, "user_disabled", "this account is disabled")
     client_version = request.headers.get(CLIENT_VERSION_HEADER, "")
-    policy, _ = rt.policy()
+    policy, _ = rt.policy(device.mode)
     if client_version and version_tuple(client_version) < version_tuple(policy.min_client_version):
         raise DeviceAuthError(
             426, "upgrade_required", f"client {policy.min_client_version} or newer required"

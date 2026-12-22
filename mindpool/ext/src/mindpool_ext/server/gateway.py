@@ -57,10 +57,10 @@ def _usage_of(payload: dict[str, Any]) -> tuple[int, int]:
 async def list_models(request: Request) -> Response:
     rt = ServerRuntime.of(request)
     try:
-        authenticate_device(request, rt)
+        auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _error(exc.status, exc.message, exc.code)
-    policy, _ = rt.policy()
+    policy, _ = rt.policy(auth.device.mode)
     routes = resolve_routes(policy, rt.provider_rows())
     data = [{"id": r["id"], "object": "model", "owned_by": "mindpool"} for r in routes]
     return JSONResponse({"object": "list", "data": data})
@@ -87,15 +87,20 @@ async def chat_completions(request: Request) -> Response:
         return _error(403, "work session is not registered", "session_not_registered")
 
     policy: WorkPolicy
-    policy, _ = rt.policy()
+    policy, _ = rt.policy(auth.device.mode)
     requested = str(body.get("model") or "")
     rows = rt.provider_rows()
     route = next((r for r in resolve_routes(policy, rows) if r["id"] == requested), None)
     if route is None:
-        return _error(403, f"model {requested!r} is not allowed for work mode", "model_not_allowed")
+        return _error(
+            403, f"model {requested!r} is not offered by the company", "model_not_allowed"
+        )
 
     if policy.daily_token_quota > 0:
-        used = rt.store.tokens_since(auth.device.user_id, _day_start(rt.timezone()))
+        # Work and personal mode each have their own daily quota.
+        used = rt.store.tokens_since(
+            auth.device.user_id, _day_start(rt.timezone()), auth.device.mode
+        )
         if used >= policy.daily_token_quota:
             return _error(429, "daily token quota used up", "quota_exceeded")
 

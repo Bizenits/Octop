@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, require_admin
 
-from ..settings import mindpool_dir
+from ..settings import load_settings, mindpool_dir, mode_label
 from .projects import (
     PROJECT_TOOLS_DISABLED,
     Project,
@@ -101,7 +101,7 @@ async def sso_callback(request: Request, code: str = "", confirm: str = "") -> A
     if ok:
         page = _DONE_PAGE.format(
             title="已登录公司账号",
-            body="这台电脑已进入工作模式。可以关掉这个页面，回到 Mindpool。",
+            body=f"这台电脑的{mode_label()}已连接公司。可以关掉这个页面，回到 Mindpool。",
         )
         return HTMLResponse(page)
     page = _DONE_PAGE.format(
@@ -218,7 +218,10 @@ def install_lock_middleware(app: Any, rt: ClientRuntime) -> None:
     ) -> Any:
         path = request.url.path
         if path.startswith("/api/"):
-            if rt.state.locked and not path.startswith(_LOCKED_ALLOW):
+            work_role = load_settings().role == "work"
+            # A locked work instance stops; personal mode only loses the company
+            # connection and stays usable on its own.
+            if rt.state.locked and work_role and not path.startswith(_LOCKED_ALLOW):
                 return JSONResponse(
                     status_code=423,
                     content={
@@ -237,7 +240,7 @@ def install_lock_middleware(app: Any, rt: ClientRuntime) -> None:
                     status_code=403,
                     content={
                         "code": "MINDPOOL_MANAGED",
-                        "message": "工作模式的模型和审批规则由公司统一管理，不能在这里修改",
+                        "message": f"{mode_label()}的模型由公司统一管理，不能在这里修改",
                     },
                 )
         return await call_next(request)

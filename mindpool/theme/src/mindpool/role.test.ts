@@ -3,8 +3,9 @@ import { parseRole } from "./role";
 import { parentDir } from "../Projects/FolderPicker";
 
 describe("parseRole", () => {
-  it("accepts the two roles only", () => {
+  it("accepts the three roles only", () => {
     expect(parseRole({ role: "work" })).toBe("work");
+    expect(parseRole({ role: "personal" })).toBe("personal");
     expect(parseRole({ role: "server" })).toBe("server");
     expect(parseRole({ role: null })).toBeNull();
     expect(parseRole({ role: "admin" })).toBeNull();

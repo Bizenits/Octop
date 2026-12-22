@@ -82,6 +82,12 @@ describe("mindpool items by role", () => {
     expect(mindpoolNavItems("work", null, true).map((i) => i.key)).toContain("mindpool-mode");
     expect(mindpoolNavItems("server", null, true).map((i) => i.key)).not.toContain("mindpool-mode");
   });
+  it("gives connected personal mode the company connection page, not projects", async () => {
+    const { mindpoolNavItems } = await import("./sidebarNav");
+    const items = mindpoolNavItems("personal", null, true);
+    expect(items.map((i) => i.key)).toEqual(["mindpool-mode", "mindpool-home", "mindpool-work"]);
+    expect(items[2].labelKey).toBe("mindpool.nav.connect");
+  });
   it("selects the projects key for project pages", () => {
     expect(resolveSelectedKey("/projects/abc")).toBe("mindpool-projects");
     expect(resolveSelectedKey("/mindpool/enroll")).toBe("mindpool-admin");

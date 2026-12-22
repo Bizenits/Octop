@@ -1,5 +1,6 @@
 /**
- * Which Mindpool role this Octop instance runs ("server", "work" or none).
+ * Which Mindpool role this Octop instance runs: "server", "work", "personal"
+ * (personal mode connected with a company account) or none (plain personal mode).
  *
  * The sidebar is built synchronously, so the role is cached in localStorage
  * and refreshed from `GET /api/mindpool/info` on every load. When it changes
@@ -7,14 +8,18 @@
  */
 import { getApiUrl } from "@/api/config";
 
-export type MindpoolRole = "server" | "work" | null;
+export type MindpoolRole = "server" | "work" | "personal" | null;
+
+function isRole(v: unknown): v is Exclude<MindpoolRole, null> {
+  return v === "server" || v === "work" || v === "personal";
+}
 
 const KEY = "mindpool:role";
 
 export function cachedRole(): MindpoolRole {
   try {
     const v = window.localStorage.getItem(KEY);
-    return v === "server" || v === "work" ? v : null;
+    return isRole(v) ? v : null;
   } catch {
     return null;
   }
@@ -23,7 +28,7 @@ export function cachedRole(): MindpoolRole {
 export function parseRole(raw: unknown): MindpoolRole {
   if (!raw || typeof raw !== "object") return null;
   const role = (raw as { role?: unknown }).role;
-  return role === "server" || role === "work" ? role : null;
+  return isRole(role) ? role : null;
 }
 
 let started = false;

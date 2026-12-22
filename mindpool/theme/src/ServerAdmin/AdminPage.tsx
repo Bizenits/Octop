@@ -20,6 +20,7 @@ import RecordsView from "../WorkRecords/RecordsView";
 import ReleasesTab from "../Releases/ReleasesTab";
 import InsightsTab from "../Insights/InsightsTab";
 import CatalogTab from "../Catalog/CatalogTab";
+import PersonalPolicyTab from "../PersonalMode/PersonalPolicyTab";
 import {
   serverApi,
   type ConsentRow,
@@ -147,6 +148,11 @@ export default function AdminPage() {
       columns={[
         { title: t("mindpool.admin.user"), dataIndex: "user_label" },
         { title: t("mindpool.enroll.computer"), dataIndex: "name" },
+        {
+          title: t("mindpool.admin.mode"),
+          dataIndex: "mode",
+          render: (v?: string) => t(`mindpool.mode.navLabel.${v || "work"}`),
+        },
         { title: t("mindpool.enroll.system"), dataIndex: "os" },
         { title: t("mindpool.enroll.version"), dataIndex: "client_version" },
         {
@@ -235,7 +241,7 @@ export default function AdminPage() {
         options={[1, 7, 30, 90].map((d) => ({ value: d, label: t("mindpool.admin.days", { count: d }) }))}
       />
       <Table<UsageRow>
-        rowKey={(r) => `${r.user_id}-${r.project_alias}-${r.model}`}
+        rowKey={(r) => `${r.user_id}-${r.project_alias}-${r.model}-${r.mode ?? "work"}`}
         size="small"
         dataSource={usage}
         pagination={{ pageSize: 50 }}
@@ -243,6 +249,11 @@ export default function AdminPage() {
           { title: t("mindpool.admin.user"), dataIndex: "user_label" },
           { title: t("mindpool.admin.project"), dataIndex: "project_alias", render: (v: string) => v || "—" },
           { title: t("mindpool.admin.model"), dataIndex: "model" },
+          {
+            title: t("mindpool.admin.mode"),
+            dataIndex: "mode",
+            render: (v?: string) => t(`mindpool.mode.navLabel.${v || "work"}`),
+          },
           { title: t("mindpool.admin.calls"), dataIndex: "calls" },
           { title: t("mindpool.admin.tokens"), dataIndex: "total_tokens", render: (v: number) => v.toLocaleString() },
           { title: t("mindpool.admin.errors"), dataIndex: "errors" },
@@ -316,6 +327,7 @@ export default function AdminPage() {
         items={[
           { key: "devices", label: t("mindpool.admin.tabs.devices"), children: devicesTab },
           { key: "policy", label: t("mindpool.admin.tabs.policy"), children: policyTab },
+          { key: "personal", label: t("mindpool.admin.tabs.personal"), children: <PersonalPolicyTab /> },
           { key: "usage", label: t("mindpool.admin.tabs.usage"), children: usageTab },
           { key: "sessions", label: t("mindpool.admin.tabs.sessions"), children: sessionsTab },
           {

@@ -8,6 +8,7 @@ import { App, Button, Descriptions, Input, Typography } from "antd";
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import { workApi } from "../mindpool/api";
+import { cachedRole } from "../mindpool/role";
 import "../i18n";
 import ClientCatalogCard from "../Catalog/ClientCatalogCard";
 import StatusBar from "./StatusBar";
@@ -51,8 +52,10 @@ export default function WorkModePage() {
     return workApi.enroll({ sso: true, open_browser: true });
   };
   const waiting = s === "pending" && !!pending?.sso && started;
+  const personal = status?.role === "personal" || cachedRole() === "personal";
+  const head = personal ? "mindpool.personal" : "mindpool.work";
   return (
-    <PageShell title={t("mindpool.work.title")} subtitle={t("mindpool.work.subtitle")}>
+    <PageShell title={t(`${head}.title`)} subtitle={t(`${head}.subtitle`)}>
       <StatusBar status={status} />
       <div style={{ height: 16 }} />
 
@@ -169,16 +172,31 @@ export default function WorkModePage() {
                 ? status.policy.daily_token_quota.toLocaleString()
                 : t("mindpool.work.noLimit")}
             </Descriptions.Item>
-            <Descriptions.Item label={t("mindpool.work.recordLevel")}>
-              {t(`mindpool.work.record.${status.policy.record_level}`)}
-            </Descriptions.Item>
+            {personal ? (
+              <>
+                <Descriptions.Item label={t("mindpool.personal.usage")}>
+                  {status.policy.upload_records
+                    ? t("mindpool.personal.usageAndRecords", {
+                        level: t(`mindpool.work.record.${status.policy.record_level}`),
+                      })
+                    : t("mindpool.personal.usageOnly")}
+                </Descriptions.Item>
+                <Descriptions.Item label={t("mindpool.personal.ownKeys")}>
+                  {status.policy.own_keys ? t("mindpool.personal.ownKeysYes") : t("mindpool.personal.ownKeysNo")}
+                </Descriptions.Item>
+              </>
+            ) : (
+              <Descriptions.Item label={t("mindpool.work.recordLevel")}>
+                {t(`mindpool.work.record.${status.policy.record_level}`)}
+              </Descriptions.Item>
+            )}
             <Descriptions.Item label={t("mindpool.work.lastSync")}>
               {status.last_sync_at
                 ? dayjs.unix(status.last_sync_at).format("YYYY-MM-DD HH:mm")
                 : "—"}
             </Descriptions.Item>
           </Descriptions>
-          <p className={styles.muted}>
+          <p className={styles.muted} hidden={personal && !status.policy.upload_records}>
             {t(`mindpool.work.recordExplainLevel.${status.policy.record_level}`, {
               defaultValue: "",
             })}

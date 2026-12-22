@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -18,7 +18,7 @@ from .. import catalog as company_catalog
 from ..records_shape import Redactor, shape_record
 from .analysis import AnalysisSettings, profile
 from .auth import DeviceAuthError, authenticate_device
-from .policy import WorkPolicy, build_bundle, resolve_routes, server_chat_models
+from .policy import PersonalPolicy, WorkPolicy, build_bundle, resolve_routes, server_chat_models
 from .runtime import ServerRuntime
 from .store import ENROLL_TTL_SECONDS, now
 
@@ -51,6 +51,9 @@ class EnrollStartBody(BaseModel):
     os: str = Field(default="", max_length=60)
     client_version: str = Field(default="", max_length=40)
     instance_id: str = Field(default="", max_length=80)
+    mode: Literal["work", "personal"] = Field(
+        default="work", description="Which mode on the computer is connecting."
+    )
     redirect_uri: str = Field(
         default="",
         max_length=300,
@@ -175,8 +178,10 @@ async def device_bundle(request: Request) -> Any:
         auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
-    policy, version = rt.policy()
-    bundle = build_bundle(policy, version, rt.provider_rows(), GATEWAY_PATH)
+    policy, version = rt.policy(auth.device.mode)
+    bundle = build_bundle(
+        policy, version, rt.provider_rows(), GATEWAY_PATH, user_id=auth.device.user_id
+    )
     bundle["device"] = auth.device.public()
     bundle["user"] = {"id": auth.device.user_id, "label": rt.user_label(auth.device.user_id)}
     bundle["server_version"] = __version__
@@ -205,11 +210,12 @@ async def device_events(body: DeviceEventsBody, request: Request) -> Any:
         auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
-    policy, _ = rt.policy()
+    policy, _ = rt.policy(auth.device.mode)
+    titles_ok = policy.record_level != "metadata" and _uploads_records(policy)
     events = []
     for ev in body.events:
         d = ev.model_dump()
-        if policy.record_level == "metadata":
+        if not titles_ok:
             # Keep only what the policy allows, whatever the device sent.
             d["payload"] = {k: v for k, v in d["payload"].items() if k not in _SUMMARY_ONLY_FIELDS}
             d["level"] = "metadata"
@@ -218,6 +224,10 @@ async def device_events(body: DeviceEventsBody, request: Request) -> Any:
         user_id=auth.device.user_id, device_id=auth.device.device_id, events=events
     )
     return {"accepted": len(events), "added": added}
+
+
+def _uploads_records(policy: WorkPolicy) -> bool:
+    return not isinstance(policy, PersonalPolicy) or policy.upload_records
 
 
 class SessionBody(BaseModel):
@@ -251,7 +261,10 @@ async def device_records(body: DeviceRecordsBody, request: Request) -> Any:
         auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
-    policy, _ = rt.policy()
+    policy, _ = rt.policy(auth.device.mode)
+    if not _uploads_records(policy):
+        # Personal mode with record collection off: the server keeps nothing.
+        return {"accepted": 0, "added": 0}
     redactor = Redactor(policy.redact_patterns)
     shaped = []
     for raw in body.records:
@@ -393,6 +406,52 @@ async def admin_put_policy(
         body.notice_version = old.notice_version + 1
     version = rt.store.put_policy(body.model_dump(), user.id)
     return {"version": version, "policy": body.model_dump()}
+
+
+@admin.get("/policy/personal", summary="The personal-mode policy")
+async def admin_get_personal_policy(
+    request: Request, _: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    policy, version = rt.policy("personal")
+    rows = rt.provider_rows()
+    return {
+        "version": version,
+        "policy": policy.model_dump(),
+        "resolved_models": resolve_routes(policy, rows),
+        "available_models": [
+            {"provider": m["provider_name"], "model": m["model"], "name": m.get("name")}
+            for m in server_chat_models(rows)
+        ],
+        "users": _user_choices(rt),
+    }
+
+
+@admin.put("/policy/personal", summary="Replace the personal-mode policy")
+async def admin_put_personal_policy(
+    body: PersonalPolicy, request: Request, user: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    old, _ = rt.policy("personal")
+    assert isinstance(old, PersonalPolicy)
+    changed = (
+        body.record_level != old.record_level
+        or body.notice_text != old.notice_text
+        or body.upload_records != old.upload_records
+    )
+    if changed and body.notice_version <= old.notice_version:
+        body.notice_version = old.notice_version + 1
+    version = rt.store.put_policy(body.model_dump(), user.id, name="personal")
+    return {"version": version, "policy": body.model_dump()}
+
+
+def _user_choices(rt: Any) -> list[dict[str, Any]]:
+    """People who enrolled a device, for picking own-key grants."""
+    seen: dict[int, dict[str, Any]] = {}
+    for d in rt.store.list_devices():
+        if d.user_id not in seen:
+            seen[d.user_id] = {"id": d.user_id, "label": rt.user_label(d.user_id)}
+    return sorted(seen.values(), key=lambda u: str(u["label"]))
 
 
 @admin.get("/usage", summary="Gateway usage per user and model")

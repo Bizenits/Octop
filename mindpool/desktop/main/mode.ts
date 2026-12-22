@@ -4,7 +4,9 @@
  * Pure helpers (no Electron import) so they run under `node --test`.
  *
  * One desktop app, two Octop instances that never share data:
- *   personal → the user's normal Octop home (OCTOP_HOME or ~/.octop)
+ *   personal → the user's normal Octop home (OCTOP_HOME or ~/.octop); with a
+ *              company server it connects with the company account (role
+ *              "personal": company models, separate quota, usage reported)
  *   work     → ~/.octop-work, with the Mindpool extension in the work role
  *
  * The app runs one mode at a time. Switching restarts the app into the other
@@ -54,6 +56,8 @@ export interface Preset {
   server_url?: string;
   /** Mode on the very first launch. Defaults to work. */
   default_mode?: Mode;
+  /** Connect personal mode to the company server too. Defaults to true. */
+  personal_connect?: boolean;
 }
 
 export function parsePreset(raw: string | null): Preset {
@@ -65,6 +69,7 @@ export function parsePreset(raw: string | null): Preset {
       out.server_url = v.server_url.trim().replace(/\/+$/, "");
     }
     if (isMode(v.default_mode)) out.default_mode = v.default_mode;
+    if (typeof v.personal_connect === "boolean") out.personal_connect = v.personal_connect;
     return out;
   } catch {
     return {};
@@ -95,13 +100,18 @@ export function modeEnv(
   opts: { home: string; env: NodeJS.ProcessEnv; preset: Preset },
 ): Record<string, string | undefined> {
   const out: Record<string, string | undefined> = { OCTOP_THEME: THEME_ID };
+  const url = (opts.env.MINDPOOL_SERVER_URL ?? "").trim() || opts.preset.server_url;
   if (mode === "work") {
     out.OCTOP_HOME = (opts.env.MINDPOOL_WORK_HOME ?? "").trim() || join(opts.home, ".octop-work");
     out.MINDPOOL_ROLE = "work";
-    const url = (opts.env.MINDPOOL_SERVER_URL ?? "").trim() || opts.preset.server_url;
     out.MINDPOOL_SERVER_URL = url || undefined;
+  } else if (url && opts.preset.personal_connect !== false) {
+    // Personal mode stays in the user's own home and connects with the company
+    // account: company models through the gateway, a separate personal quota.
+    out.MINDPOOL_ROLE = "personal";
+    out.MINDPOOL_SERVER_URL = url;
   } else {
-    // Personal mode is plain Octop: whatever home the user already uses.
+    // No company server (or IT turned it off): plain Octop in the user's home.
     out.MINDPOOL_ROLE = undefined;
     out.MINDPOOL_SERVER_URL = undefined;
   }

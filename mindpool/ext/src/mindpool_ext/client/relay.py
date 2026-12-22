@@ -51,7 +51,7 @@ def _check(request: Request, rt: ClientRuntime) -> JSONResponse | None:
     if scheme.lower() != "bearer" or not hmac.compare_digest(key.strip(), rt.state.relay_secret):
         return _error(401, "bad relay key", "unauthorized")
     if rt.state.locked:
-        return _error(423, rt.state.last_error or "工作模式已锁定", "locked")
+        return _error(423, rt.state.last_error or "与公司的连接已停用", "locked")
     if not rt.state.device_token:
         return _error(409, "这台电脑还没有完成入网", "not_enrolled")
     return None
@@ -73,7 +73,7 @@ async def relay_chat(request: Request) -> Response:
     if (err := _check(request, rt)) is not None:
         return err
     if rt.state.notice_pending:
-        return _error(428, "请先在“工作模式”页阅读并确认工作记录说明", "notice_pending")
+        return _error(428, f"请先在“{_page()}”页阅读并确认说明", "notice_pending")
     body = await request.body()
     conversation = request.headers.get(SESSION_HEADER, "").strip()
     try:
@@ -137,3 +137,9 @@ def relay_public_prefix() -> str:
 
 
 __all__: list[Any] = ["router", "relay_public_prefix"]
+
+
+def _page() -> str:
+    from ..settings import load_settings
+
+    return "公司连接" if load_settings().role == "personal" else "工作模式"

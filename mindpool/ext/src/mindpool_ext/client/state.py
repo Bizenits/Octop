@@ -10,7 +10,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..settings import mindpool_dir
+from ..settings import load_settings, mindpool_dir
 
 # not_enrolled → pending → enrolled ⇄ offline; revocation → locked.
 STATUSES = (
@@ -109,7 +109,7 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
     bundle = state.bundle or {}
     gw = bundle.get("gateway") or {}
     return {
-        "role": "work",
+        "role": load_settings().role or "work",
         "server_url": server_url,
         "server_locked": bool(os.environ.get("MINDPOOL_SERVER_URL")),
         "status": state.status if server_url else "unconfigured",
@@ -132,6 +132,8 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
             "daily_token_quota": bundle.get("daily_token_quota", 0),
             "record_level": bundle.get("record_level", ""),
             "lock_model_settings": bundle.get("lock_model_settings", True),
+            "upload_records": bundle.get("upload_records", True),
+            "own_keys": bool(bundle.get("own_keys")),
         }
         if bundle
         else None,

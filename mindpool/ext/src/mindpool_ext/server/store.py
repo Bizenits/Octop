@@ -28,7 +28,8 @@ SCHEMA = (
         status         TEXT NOT NULL DEFAULT 'active',
         created_at     BIGINT NOT NULL,
         last_seen_at   BIGINT NOT NULL DEFAULT 0,
-        revoked_at     BIGINT NOT NULL DEFAULT 0
+        revoked_at     BIGINT NOT NULL DEFAULT 0,
+        mode           TEXT NOT NULL DEFAULT 'work'
     )""",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_devices_user ON mindpool_devices(user_id)",
     """CREATE TABLE IF NOT EXISTS mindpool_enrollments (
@@ -153,7 +154,19 @@ _USER_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MIGRATIONS = (
     "ALTER TABLE mindpool_enrollments ADD COLUMN redirect_uri TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE mindpool_enrollments ADD COLUMN confirm_hash TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE mindpool_devices ADD COLUMN mode TEXT NOT NULL DEFAULT 'work'",
 )
+
+DEVICE_MODES = ("work", "personal")
+# SQL for the mode of the device that wrote a row of table ``t``.
+_MODE_OF = (
+    "COALESCE((SELECT d.mode FROM mindpool_devices d WHERE d.device_id = {t}.device_id), 'work')"
+)
+
+
+def device_mode(value: Any) -> str:
+    v = str(value or "work")
+    return v if v in DEVICE_MODES else "work"
 
 
 def now() -> int:
@@ -190,6 +203,7 @@ class Device:
     created_at: int
     last_seen_at: int
     revoked_at: int
+    mode: str = "work"
 
     @classmethod
     def from_row(cls, r: Any) -> Device:
@@ -205,6 +219,7 @@ class Device:
             created_at=int(d["created_at"]),
             last_seen_at=int(d["last_seen_at"]),
             revoked_at=int(d["revoked_at"]),
+            mode=device_mode(d.get("mode")),
         )
 
     def public(self) -> dict[str, Any]:
@@ -218,6 +233,7 @@ class Device:
             "created_at": self.created_at,
             "last_seen_at": self.last_seen_at,
             "revoked_at": self.revoked_at,
+            "mode": self.mode,
         }
 
 
@@ -345,8 +361,8 @@ class MindpoolStore:
             device_id = new_ulid()
             conn.execute(
                 "INSERT INTO mindpool_devices(device_id, user_id, token_hash, name, os, "
-                "client_version, instance_id, status, created_at, last_seen_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+                "client_version, instance_id, status, created_at, last_seen_at, mode) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
                 (
                     device_id,
                     int(d["user_id"]),
@@ -357,6 +373,7 @@ class MindpoolStore:
                     str(info.get("instance_id", ""))[:80],
                     ts,
                     ts,
+                    device_mode(info.get("mode")),
                 ),
             )
             conn.execute(
@@ -554,25 +571,34 @@ class MindpoolStore:
                 ),
             )
 
-    def tokens_since(self, user_id: int, since_ts: int) -> int:
+    def tokens_since(self, user_id: int, since_ts: int, mode: str | None = None) -> int:
+        """Gateway tokens a user spent since ``since_ts``; ``mode`` counts one mode only."""
+        sql = (
+            "SELECT COALESCE(SUM(u.total_tokens), 0) AS n FROM mindpool_gateway_usage u "
+            "WHERE u.user_id = ? AND u.ts >= ?"
+        )
+        args: tuple[Any, ...] = (user_id, since_ts)
+        if mode is not None:
+            sql += (
+                " AND u.device_id IN (SELECT device_id FROM mindpool_devices "
+                "WHERE user_id = ? AND mode = ?)"
+            )
+            args += (user_id, mode)
         with self._db.connect() as conn:
-            r = conn.execute(
-                "SELECT COALESCE(SUM(total_tokens), 0) AS n FROM mindpool_gateway_usage "
-                "WHERE user_id = ? AND ts >= ?",
-                (user_id, since_ts),
-            ).fetchone()
+            r = conn.execute(sql, args).fetchone()
         return int(_row(r)["n"])
 
     def usage_by_user(self, since_ts: int) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT user_id, project_alias, model, COUNT(*) AS calls, "
+                "SELECT user_id, project_alias, model, "
+                f"{_MODE_OF.format(t='mindpool_gateway_usage')} AS mode, COUNT(*) AS calls, "
                 "COALESCE(SUM(input_tokens), 0) AS input_tokens, "
                 "COALESCE(SUM(output_tokens), 0) AS output_tokens, "
                 "COALESCE(SUM(total_tokens), 0) AS total_tokens, "
                 "COALESCE(SUM(CASE WHEN status = 'ok' THEN 0 ELSE 1 END), 0) AS errors "
                 "FROM mindpool_gateway_usage WHERE ts >= ? "
-                "GROUP BY user_id, project_alias, model ORDER BY total_tokens DESC",
+                "GROUP BY user_id, project_alias, model, mode ORDER BY total_tokens DESC",
                 (since_ts,),
             ).fetchall()
         return [_row(r) for r in rows]
@@ -604,7 +630,7 @@ class MindpoolStore:
         return added
 
     def list_events(self, limit: int = 100, user_id: int | None = None) -> list[dict[str, Any]]:
-        sql = "SELECT * FROM mindpool_events"
+        sql = f"SELECT *, {_MODE_OF.format(t='mindpool_events')} AS mode FROM mindpool_events"
         params: list[Any] = []
         if user_id is not None:
             sql += " WHERE user_id = ?"
@@ -671,7 +697,8 @@ class MindpoolStore:
     ) -> list[dict[str, Any]]:
         sql = (
             "SELECT id, ts, user_id, device_id, level, project_alias, project_name, title, "
-            "question, model, outcome, tokens, file_count, tool_count FROM mindpool_records "
+            "question, model, outcome, tokens, file_count, tool_count, "
+            f"{_MODE_OF.format(t='mindpool_records')} AS mode FROM mindpool_records "
             "WHERE ts >= ?"
         )
         params: list[Any] = [since]
@@ -720,12 +747,16 @@ class MindpoolStore:
             ).fetchall()
         return [_row(r) for r in rows]
 
-    def purge_records(self, older_than_days: int) -> int:
+    def purge_records(self, older_than_days: int, mode: str = "work") -> int:
+        """Delete one mode's records older than the retention setting."""
         if older_than_days <= 0:
             return 0
         cutoff = now() - older_than_days * 86400
+        sql = "DELETE FROM mindpool_records WHERE ts < ? AND device_id "
+        sql += "NOT IN" if mode == "work" else "IN"
+        sql += " (SELECT device_id FROM mindpool_devices WHERE mode = 'personal')"
         with self._db.transaction() as conn:
-            cur = conn.execute("DELETE FROM mindpool_records WHERE ts < ?", (cutoff,))
+            cur = conn.execute(sql, (cutoff,))
             return max(int(getattr(cur, "rowcount", 0) or 0), 0)
 
     def add_consent(self, *, user_id: int, device_id: str, version: int) -> None:

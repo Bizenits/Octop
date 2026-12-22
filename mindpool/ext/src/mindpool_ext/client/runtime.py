@@ -16,7 +16,7 @@ import httpx
 
 from .. import __version__
 from .. import catalog as company_catalog
-from ..settings import load_settings
+from ..settings import load_settings, mode_label
 from .projects import load_projects
 from .records import RecordQueue, TurnReader, prepare
 from .state import ClientState, load_state, public_view, save_state
@@ -61,6 +61,11 @@ class ClientRuntime:
     @property
     def server_url(self) -> str:
         return load_settings().server_url
+
+    @property
+    def mode(self) -> str:
+        """work or personal: which mode on this computer is connected."""
+        return "personal" if load_settings().role == "personal" else "work"
 
     async def start(self) -> None:
         install_session_header()
@@ -146,6 +151,7 @@ class ClientRuntime:
             "os": f"{platform.system()} {platform.release()}"[:60],
             "client_version": __version__,
             "instance_id": self.state.instance_id,
+            "mode": self.mode,
         }
         if sso:
             body["redirect_uri"] = self.sso_callback_url()
@@ -192,6 +198,10 @@ class ClientRuntime:
         status = data.get("status")
         if status == "approved":
             self.state.device_token = data["device_token"]
+            if self.mode == "personal":
+                # Personal mode reports usage from this connection on, never
+                # the history the employee built up before connecting.
+                self.state.usage_cursor = await asyncio.to_thread(self._max_usage_id)
             self.state.device = data.get("device") or {}
             self.state.user = data.get("user") or {}
             self.state.pending = {}
@@ -238,10 +248,12 @@ class ClientRuntime:
             save_state(self.state)
             return
         if resp.status_code in (401, 403):
-            self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+            self._lock("locked", _message(resp, f"这台电脑的{mode_label()}已被管理员停用"))
             return
         if resp.status_code == 426:
-            self._lock("upgrade_required", _message(resp, "需要升级客户端后才能继续使用工作模式"))
+            self._lock(
+                "upgrade_required", _message(resp, f"需要升级客户端后才能继续使用{mode_label()}")
+            )
             return
         if resp.status_code >= 400:
             self.state.last_error = f"同步配置失败：HTTP {resp.status_code}"
@@ -301,7 +313,7 @@ class ClientRuntime:
                 api_key=self.state.relay_secret,
                 extra_json=extra,
                 models_json=json.dumps(models, ensure_ascii=False),
-                note="由 Mindpool 工作模式自动管理",
+                note=f"由 Mindpool {mode_label()}自动管理",
             )
         else:
             repo.update(
@@ -313,7 +325,8 @@ class ClientRuntime:
                 models_json=json.dumps(models, ensure_ascii=False),
                 enabled=True,
             )
-        if bundle.get("lock_model_settings", True):
+        locked = bool(bundle.get("lock_model_settings", True))
+        if locked:
             for other in repo.list_all():
                 if other.name != GATEWAY_PROVIDER and other.enabled:
                     repo.update(other.id, enabled=False)
@@ -322,7 +335,13 @@ class ClientRuntime:
         cur_provider, cur_model = settings.get_active_model()
         ids = [m.get("id") for m in models]
         default = bundle.get("default_model") or (ids[0] if ids else "")
-        if default and (cur_provider != GATEWAY_PROVIDER or cur_model not in ids):
+        own_choice = not locked and cur_provider not in ("", None, GATEWAY_PROVIDER)
+        if (
+            default
+            and not own_choice
+            and (cur_provider != GATEWAY_PROVIDER or cur_model not in ids)
+        ):
+            # Keep a model the employee picked with their own key when allowed.
             settings.set_active_model(GATEWAY_PROVIDER, default)
         runtime = getattr(self.server, "app_runtime", None)
         if runtime is not None:
@@ -386,7 +405,7 @@ class ClientRuntime:
             headers=self._auth(),
         )
         if resp.status_code in (401, 403):
-            self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+            self._lock("locked", _message(resp, f"这台电脑的{mode_label()}已被管理员停用"))
             raise SessionRefused(self.state.last_error)
         if resp.status_code == 426:
             self._lock("upgrade_required", _message(resp, "需要升级客户端"))
@@ -417,6 +436,11 @@ class ClientRuntime:
 
     # ── usage reporting ───────────────────────────────────────────────────
 
+    def _max_usage_id(self) -> int:
+        with self.server.services.db.connect() as conn:
+            r = conn.execute("SELECT COALESCE(MAX(id), 0) AS n FROM usage_log").fetchone()
+        return int(dict(r)["n"])
+
     def _usage_rows(self) -> list[dict[str, Any]]:
         with self.server.services.db.connect() as conn:
             rows = conn.execute(
@@ -436,7 +460,12 @@ class ClientRuntime:
 
     async def push_usage(self) -> None:
         assert self._http is not None
-        level = self.state.bundle.get("record_level") or "summary"
+        bundle = self.state.bundle or {}
+        if self.mode == "personal" and self.state.notice_pending:
+            return  # nothing leaves personal mode before the employee confirms
+        level = bundle.get("record_level") or "metadata"
+        if not bundle.get("upload_records", True):
+            level = "metadata"  # usage only: no conversation titles
         while True:
             rows = self._usage_rows()
             if not rows:
@@ -467,7 +496,7 @@ class ClientRuntime:
             except httpx.HTTPError:
                 return  # retried on the next tick; rows stay in usage_log
             if resp.status_code in (401, 403):
-                self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+                self._lock("locked", _message(resp, f"这台电脑的{mode_label()}已被管理员停用"))
                 return
             if resp.status_code >= 400:
                 return
@@ -509,6 +538,8 @@ class ClientRuntime:
         )
         if resp.status_code >= 400:
             raise RuntimeError(_message(resp, "公司服务器没有收到确认"))
+        if self.mode == "personal" and self.state.notice_confirmed == 0:
+            self.state.usage_cursor = await asyncio.to_thread(self._max_usage_id)
         self.state.notice_confirmed = max(self.state.notice_confirmed, version)
         if self.state.records_cursor < 0:
             # Only turns from now on: nothing from before this confirmation.
@@ -521,7 +552,7 @@ class ClientRuntime:
         if self.state.records_cursor < 0 or self.state.notice_pending:
             return
         bundle = self.state.bundle or {}
-        if not bundle.get("record_level"):
+        if not bundle.get("record_level") or not bundle.get("upload_records", True):
             return
         reader = self.reader()
         while True:
@@ -545,7 +576,7 @@ class ClientRuntime:
             except httpx.HTTPError:
                 return  # stays queued for the next tick
             if resp.status_code in (401, 403):
-                self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+                self._lock("locked", _message(resp, f"这台电脑的{mode_label()}已被管理员停用"))
                 return
             if resp.status_code >= 400:
                 return
@@ -565,7 +596,7 @@ class ClientRuntime:
         except httpx.HTTPError:
             return
         if resp.status_code in (401, 403):
-            self._lock("locked", _message(resp, "这台电脑的工作模式已被管理员停用"))
+            self._lock("locked", _message(resp, f"这台电脑的{mode_label()}已被管理员停用"))
             return
         if resp.status_code >= 400:
             return
@@ -697,7 +728,7 @@ def _message(resp: httpx.Response, fallback: str) -> str:
         return fallback
     code = data.get("code") if isinstance(data, dict) else None
     return {
-        "device_revoked": "这台电脑的工作模式已被管理员停用，需要重新入网",
+        "device_revoked": f"这台电脑的{mode_label()}已被管理员停用，需要重新连接公司",
         "user_disabled": "你的公司账号已停用",
-        "upgrade_required": "需要升级客户端后才能继续使用工作模式",
+        "upgrade_required": f"需要升级客户端后才能继续使用{mode_label()}",
     }.get(str(code), fallback)

@@ -22,6 +22,7 @@ from mindpool_ext.server import (
     org_routes,
     privacy_routes,
     releases,
+    reliability_routes,
     routes,
     twin_routes,
 )
@@ -50,6 +51,7 @@ MODULES = (
     releases,
     compliance_routes,
     org_routes,
+    reliability_routes,
     collab_routes,
     ops_routes,
 )

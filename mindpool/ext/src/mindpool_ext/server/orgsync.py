@@ -1002,7 +1002,7 @@ class OrgSync:
         while True:
             await asyncio.sleep(CHECK_EVERY)
             try:
-                if self.due():
+                if self.due() and self.rt.cluster.lead("orgsync", 3600):
                     await self.run(dry_run=False)
             except asyncio.CancelledError:
                 raise

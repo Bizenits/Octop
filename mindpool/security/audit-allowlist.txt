@@ -1,0 +1,15 @@
+# Advisories accepted for now, one per line: <py|npm> <id or package> <reason>.
+# Review this list whenever the audit job runs; remove a line once a fix ships.
+# 2026-12-22, batch 16 audit.
+py PYSEC-2026-4403 orjson: no fixed version published; used only for JSON speedups in upstream libraries
+py PYSEC-2026-4405 orjson: no fixed version published
+py PYSEC-2026-4406 orjson: no fixed version published
+py CVE-2026-137940 pillow: no fixed version published; images reach it only from signed-in users
+npm xlsx SheetJS on npm has no fixed release; the dashboard only reads spreadsheets the user opens
+npm dompurify fix needs monaco-editor 0.58 (major); comes with the next upstream merge
+npm i18next fix is a major version; comes with the next upstream merge
+npm katex fix is a major version; low severity
+npm rehype-katex follows katex
+npm remark-math follows katex
+npm micromark-extension-math follows katex
+npm monaco-editor low severity; major upgrade with the next upstream merge

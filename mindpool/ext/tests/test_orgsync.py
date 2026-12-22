@@ -96,6 +96,7 @@ def rt(tmp_path):
         rt.spot_checks,
         rt.orgsync,
         rt.analyzer.store,
+        rt.cluster,
     ):
         part.ensure_schema()
     rt.dlp.seed()

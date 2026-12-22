@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from octop.infra.utils.ulid import new_ulid
 
 from ..catalog import content_hash
+from . import blobstore
 from .analysis import batches, call_model, parse_reply, record_text
 from .store import now
 
@@ -304,7 +305,7 @@ class Twins:
         rows.sort(key=lambda r: int(r["ts"]))
         out = []
         for r in rows:
-            body = json.loads(r.get("body") or "{}")
+            body = blobstore.body_of(r.get("body"))
             if body.get("question") and r.get("outcome") != "reverted":
                 out.append({**body, "ts": int(r["ts"])})
         return out

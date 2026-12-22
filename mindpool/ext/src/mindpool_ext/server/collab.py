@@ -608,7 +608,8 @@ class Collab:
         while True:
             await asyncio.sleep(CHECK_EVERY)
             try:
-                await self.run_due()
+                if self.rt.cluster.lead("server-jobs", CHECK_EVERY * 3):
+                    await self.run_due()
             except asyncio.CancelledError:
                 raise
             except Exception:

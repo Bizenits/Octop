@@ -25,6 +25,8 @@ import ArchivesAuditTab from "../Collab/ArchivesAuditTab";
 import FeedbackTab from "../Ops/FeedbackTab";
 import SubmissionsTab from "../Ops/SubmissionsTab";
 import HealthTab from "../Org/HealthTab";
+import StorageTab from "../Reliability/StorageTab";
+import { FallbackFields, fallbacksFromForm, fallbacksToForm } from "../Reliability/FallbackFields";
 import OrgTab from "../Org/OrgTab";
 import AuditTab from "../Compliance/AuditTab";
 import DlpEventsPanel from "../Compliance/DlpEventsPanel";
@@ -93,6 +95,8 @@ export default function AdminPage() {
       form.setFieldsValue({
         ...p.policy,
         models: p.policy.models.map(modelKey),
+        fallbacks: fallbacksToForm(p.policy.models),
+        calls_per_minute: p.policy.calls_per_minute ?? 0,
         approval_tools: p.policy.approval_tools.join(", "),
         redact_patterns: (p.policy.redact_patterns ?? []).join("\n"),
         ask_again: false,
@@ -123,11 +127,18 @@ export default function AdminPage() {
     const models = (v.models as string[])
       .map((k) => byKey.get(k))
       .filter((m): m is NonNullable<typeof m> => !!m)
-      .map((m) => ({ id: m.model, provider: m.provider, model: m.model, name: m.name ?? null }));
+      .map((m) => ({
+        id: m.model,
+        provider: m.provider,
+        model: m.model,
+        name: m.name ?? null,
+        fallbacks: fallbacksFromForm(modelKey(m), v.fallbacks, policy.available_models),
+      }));
     const body: WorkPolicy = {
       models,
       default_model: v.default_model ?? "",
       daily_token_quota: v.daily_token_quota ?? 0,
+      calls_per_minute: v.calls_per_minute ?? 0,
       record_level: v.record_level,
       retention_days: v.retention_days ?? 365,
       redact_patterns: String(v.redact_patterns ?? "")
@@ -211,11 +222,15 @@ export default function AdminPage() {
           }))}
         />
       </Form.Item>
+      <FallbackFields available={policy.available_models} />
       <Form.Item name="default_model" label={t("mindpool.admin.defaultModel")}>
         <Select allowClear options={resolvedIds.map((id) => ({ value: id, label: id }))} />
       </Form.Item>
       <Form.Item name="daily_token_quota" label={t("mindpool.admin.quota")} extra={t("mindpool.admin.quotaHint")}>
         <InputNumber min={0} step={10000} style={{ width: 200 }} />
+      </Form.Item>
+      <Form.Item name="calls_per_minute" label={t("mindpool.rate.label")} extra={t("mindpool.rate.hint")}>
+        <InputNumber min={0} max={10000} style={{ width: 200 }} />
       </Form.Item>
       <Form.Item name="record_level" label={t("mindpool.work.recordLevel")}>
         <Select
@@ -351,6 +366,7 @@ export default function AdminPage() {
     { key: "spot", label: t("mindpool.compliance.tabs.spot"), for: ["audit"], children: <SpotChecksTab /> },
     { key: "archives", label: t("mindpool.collab.archivesTab"), for: ["audit"], children: <ArchivesAuditTab /> },
     { key: "privacy", label: t("mindpool.privacy.tab"), for: ["system"], children: <PrivacyTab /> },
+    { key: "storage", label: t("mindpool.reliability.storageTab"), for: ["system"], children: <StorageTab /> },
     { key: "releases", label: t("mindpool.admin.tabs.releases"), for: ["system"], children: <ReleasesTab /> },
     {
       key: "access",

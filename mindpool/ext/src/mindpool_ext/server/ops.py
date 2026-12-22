@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from octop.infra.utils.ulid import new_ulid
 
+from . import blobstore
 from .store import now
 
 logger = logging.getLogger(__name__)
@@ -789,7 +790,7 @@ class Ops:
             d["turns"] += 1
             d["people"].add(int(r["user_id"]))
             try:
-                answer = str(json.loads(r["body"] or "{}").get("answer") or "")
+                answer = str(blobstore.body_of(r["body"]).get("answer") or "")
             except ValueError:
                 answer = ""
             found = citations(answer)

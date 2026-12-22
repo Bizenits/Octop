@@ -54,6 +54,7 @@ def rt(tmp_path):
         rt.dlp,
         rt.ops,
         rt.analyzer.store,
+        rt.cluster,
     ):
         part.ensure_schema()
     rt.dlp.seed()

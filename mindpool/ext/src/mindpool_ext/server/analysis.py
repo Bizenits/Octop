@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 from octop.infra.utils.ulid import new_ulid
 
+from . import blobstore
 from .store import _MODE_OF, now
 from .upstream import chat_endpoint
 
@@ -243,7 +244,7 @@ class AnalysisStore:
         out = []
         for r in rows:
             d = dict(r)
-            body = json.loads(d.pop("body") or "{}")
+            body = blobstore.body_of(d.pop("body"))
             out.append({**body, "id": d["id"], "user_id": int(d["user_id"]), "ts": int(d["ts"])})
         return out
 
@@ -476,7 +477,13 @@ class Analyzer:
             try:
                 s = self.settings()
                 due = now() - self.store.last_finished() >= s.interval_hours * 3600
-                if s.enabled and s.model and due and not self._running:
+                if (
+                    s.enabled
+                    and s.model
+                    and due
+                    and not self._running
+                    and self.rt.cluster.lead("analysis", 7200)
+                ):
                     await self.run("schedule")
             except asyncio.CancelledError:
                 raise
@@ -553,7 +560,7 @@ def profile(
     days: set[str] = set()
     tokens = reverted = 0
     for r in records:
-        body = json.loads(r.get("body") or "{}")
+        body = blobstore.body_of(r.get("body"))
         days.add(_day(int(r["ts"])))
         tokens += int(r.get("tokens") or 0)
         reverted += 1 if r.get("outcome") == "reverted" else 0

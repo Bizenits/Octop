@@ -41,6 +41,7 @@ def setting_defaults(name: str) -> dict[str, Any]:
     from .access import DutySettings, MfaSettings
     from .alerts import AlertSettings
     from .analysis import AnalysisSettings
+    from .blobstore import StorageSettings
     from .company_knowledge import KnowledgeSettings
     from .departments import CompanyQuota
     from .dlp import DlpSettings
@@ -64,7 +65,10 @@ def setting_defaults(name: str) -> dict[str, Any]:
         "orgsync": OrgSyncSettings,
         "orgsync_file": FileDirectory,
         "ops": OpsSettings,
+        "storage": StorageSettings,
     }
+    if name == "storage_previous":
+        return {"items": []}
     if name == "dlp":  # cannot be empty while on; saved when the server first starts
         return DlpSettings.model_construct().model_dump()
     defaults: dict[str, Any] = models[name]().model_dump()

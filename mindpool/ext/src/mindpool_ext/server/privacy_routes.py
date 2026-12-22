@@ -73,6 +73,7 @@ async def privacy_erase(
         raise HTTPException(422, "输入的登录名和要删除的员工不一致")
     if rt.analyzer.running or rt.twins.running(user_id):
         raise HTTPException(409, "正在分析工作记录，等它结束再删除")
+    rt.store.drop_record_bodies(user_id)  # bodies kept outside the database
     counts = rt.privacy.erase(
         user_id, rt.user_label(user_id), int(user.id), drop_adopted=body.drop_adopted
     )

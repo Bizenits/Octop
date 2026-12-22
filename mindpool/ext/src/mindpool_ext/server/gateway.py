@@ -19,6 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .auth import DeviceAuthError, authenticate_device
+from .channels import RETRYABLE, cause, channels
 from .dlp import notice_header, refusal
 from .policy import AUTO_MODEL, pick_auto, resolve_routes
 from .runtime import ServerRuntime
@@ -90,9 +91,16 @@ async def chat_completions(request: Request) -> Response:
     if route is None:
         return _error(400, f"公司没有开放模型 {requested}，请换一个模型", "model_not_allowed")
 
+    if policy.calls_per_minute > 0:
+        count = await asyncio.to_thread(
+            rt.cluster.hit, f"u{auth.device.user_id}:{auth.device.mode}"
+        )
+        if count > policy.calls_per_minute:
+            return _error(400, "调用太频繁，请稍等一分钟再试", "rate_limited")
+
     if policy.daily_token_quota > 0:
         # Work and personal mode each have their own daily quota.
-        used = rt.store.tokens_since(auth.device.user_id, rt.day_start(), auth.device.mode)
+        used = rt.store.daily_tokens(rt.today(), user_id=auth.device.user_id, mode=auth.device.mode)
         if used >= policy.daily_token_quota:
             # 400, not 429 or 403: model clients retry a 429 over and over, and
             # Octop shows any 401/403 as "check your API key". A 400 reaches the
@@ -100,7 +108,7 @@ async def chat_completions(request: Request) -> Response:
             return _error(400, "今天的 AI 额度已用完，明天零点后自动恢复", "quota_exceeded")
 
     if dept is not None and dept.config.monthly_token_quota > 0:
-        spent = rt.store.department_tokens_since(dept.group_id, rt.month_start())
+        spent = rt.store.daily_tokens(rt.month_first(), department_id=dept.group_id)
         if spent >= dept.config.monthly_token_quota:
             return _error(
                 400,
@@ -109,15 +117,19 @@ async def chat_completions(request: Request) -> Response:
             )
 
     company_quota = rt.company_quota().monthly_token_quota
-    if company_quota > 0 and rt.store.company_tokens_since(rt.month_start()) >= company_quota:
+    if company_quota > 0 and rt.store.daily_tokens(rt.month_first()) >= company_quota:
         return _error(
             400,
             "公司本月的 AI 总额度已用完，请联系管理员",
             "company_quota_exceeded",
         )
 
-    provider = next((p for p in rows if p.name == route["provider"]), None)
-    if provider is None or not provider.api_key:
+    candidates = [
+        c
+        for c in channels(route, rt.breaker)
+        if (p := next((x for x in rows if x.name == c["provider"]), None)) is not None and p.api_key
+    ]
+    if not candidates:
         return _error(503, "upstream provider is not configured", "upstream_missing")
 
     notices: dict[str, str] = {}
@@ -143,56 +155,79 @@ async def chat_completions(request: Request) -> Response:
             return _error(400, refusal(blocked), "dlp_blocked")
         body = checked.body
 
-    url, headers = chat_endpoint(provider, route["model"])
-    upstream_body = dict(body)
-    upstream_body["model"] = route["model"]
-    stream = bool(upstream_body.get("stream"))
-    if stream:
-        opts = dict(upstream_body.get("stream_options") or {})
-        opts["include_usage"] = True
-        upstream_body["stream_options"] = opts
-
-    meter = _Meter(rt, auth.device, route, session, dept.group_id if dept else "")
+    stream = bool(body.get("stream"))
     client = rt.http()
-    if not stream:
-        try:
-            resp = await client.post(url, json=upstream_body, headers=headers)
-        except httpx.HTTPError as exc:
-            meter.finish("upstream_error")
-            logger.warning("mindpool gateway: upstream %s failed: %s", route["provider"], exc)
-            return _error(502, "upstream request failed", "upstream_error")
-        try:
-            payload = resp.json()
-        except ValueError:
-            payload = {}
-        if isinstance(payload, dict):
-            meter.add(*_usage_of(payload))
+    dept_id = dept.group_id if dept else ""
+    for i, cand in enumerate(candidates):
+        last = i == len(candidates) - 1
+        provider = next(p for p in rows if p.name == cand["provider"])
+        url, headers = chat_endpoint(provider, cand["model"])
+        upstream_body = dict(body)
+        upstream_body["model"] = cand["model"]
+        if stream:
+            opts = dict(upstream_body.get("stream_options") or {})
+            opts["include_usage"] = True
+            upstream_body["stream_options"] = opts
+        meter = _Meter(rt, auth.device, cand, session, dept_id)
+        if not stream:
+            try:
+                resp = await client.post(url, json=upstream_body, headers=headers)
+            except httpx.HTTPError as exc:
+                rt.breaker.fail(cand["provider"], str(exc))
+                logger.warning("mindpool gateway: upstream %s failed: %s", cand["provider"], exc)
+                if not last:
+                    meter.finish(f"failover_{cause(None, exc)}")
+                    continue
+                meter.finish("upstream_error")
+                return _error(502, "upstream request failed", "upstream_error")
+            if resp.status_code in RETRYABLE and not last:
+                rt.breaker.fail(cand["provider"], f"HTTP {resp.status_code}")
+                meter.finish(f"failover_{cause(resp.status_code)}")
+                continue
             if resp.status_code < 400:
-                payload["model"] = requested
-        meter.finish("ok" if resp.status_code < 400 else f"http_{resp.status_code}")
-        return JSONResponse(status_code=resp.status_code, content=payload, headers=notices)
+                rt.breaker.ok(cand["provider"])
+            try:
+                payload = resp.json()
+            except ValueError:
+                payload = {}
+            if isinstance(payload, dict):
+                meter.add(*_usage_of(payload))
+                if resp.status_code < 400:
+                    payload["model"] = requested
+            meter.finish("ok" if resp.status_code < 400 else f"http_{resp.status_code}")
+            return JSONResponse(status_code=resp.status_code, content=payload, headers=notices)
 
-    req = client.build_request("POST", url, json=upstream_body, headers=headers)
-    try:
-        upstream = await client.send(req, stream=True)
-    except httpx.HTTPError as exc:
-        meter.finish("upstream_error")
-        logger.warning("mindpool gateway: upstream %s failed: %s", route["provider"], exc)
-        return _error(502, "upstream request failed", "upstream_error")
-    if upstream.status_code >= 400:
-        raw = await upstream.aread()
-        await upstream.aclose()
-        meter.finish(f"http_{upstream.status_code}")
-        return Response(
-            content=raw,
-            status_code=upstream.status_code,
-            media_type=upstream.headers.get("content-type", "application/json"),
+        req = client.build_request("POST", url, json=upstream_body, headers=headers)
+        try:
+            upstream = await client.send(req, stream=True)
+        except httpx.HTTPError as exc:
+            rt.breaker.fail(cand["provider"], str(exc))
+            logger.warning("mindpool gateway: upstream %s failed: %s", cand["provider"], exc)
+            if not last:
+                meter.finish(f"failover_{cause(None, exc)}")
+                continue
+            meter.finish("upstream_error")
+            return _error(502, "upstream request failed", "upstream_error")
+        if upstream.status_code >= 400:
+            raw = await upstream.aread()
+            await upstream.aclose()
+            if upstream.status_code in RETRYABLE and not last:
+                rt.breaker.fail(cand["provider"], f"HTTP {upstream.status_code}")
+                meter.finish(f"failover_{cause(upstream.status_code)}")
+                continue
+            meter.finish(f"http_{upstream.status_code}")
+            return Response(
+                content=raw,
+                status_code=upstream.status_code,
+                media_type=upstream.headers.get("content-type", "application/json"),
+            )
+        rt.breaker.ok(cand["provider"])
+        return StreamingResponse(
+            _relay_sse(upstream, meter, requested),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", **notices},
         )
-    return StreamingResponse(
-        _relay_sse(upstream, meter, requested),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", **notices},
-    )
+    return _error(502, "upstream request failed", "upstream_error")
 
 
 async def _relay_sse(
@@ -263,6 +298,8 @@ class _Meter:
                 session_id=str(self._session.get("session_id", "")),
                 project_alias=str(self._session.get("project_alias", "")),
                 department_id=self._department_id,
+                day=self._rt.today(),
+                mode=self._device.mode,
             )
             self._rt.check_quotas(self._device.user_id, self._device.mode)
         except Exception:

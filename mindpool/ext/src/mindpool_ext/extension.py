@@ -98,6 +98,7 @@ class MindpoolExtension:
                 org_routes,
                 privacy_routes,
                 releases,
+                reliability_routes,
                 routes,
                 twin_routes,
             )
@@ -125,6 +126,7 @@ class MindpoolExtension:
             app.include_router(ops_routes.admin)
             app.include_router(collab_routes.router)
             app.include_router(collab_routes.admin)
+            app.include_router(reliability_routes.admin)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)

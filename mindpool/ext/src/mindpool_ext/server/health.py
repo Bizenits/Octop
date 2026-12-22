@@ -74,6 +74,9 @@ def _gateway(rt: Any) -> dict[str, Any]:
                 "SELECT status, latency_ms FROM mindpool_gateway_usage WHERE ts >= ?", (since,)
             ).fetchall()
         ]
+    # An attempt that failed over to another channel is not a failed call.
+    failovers = sum(1 for r in rows if str(r["status"]).startswith("failover_"))
+    rows = [r for r in rows if not str(r["status"]).startswith("failover_")]
     calls = len(rows)
     failed = sum(1 for r in rows if r["status"] != "ok")
     lat = sorted(int(r["latency_ms"]) for r in rows if r["status"] == "ok")
@@ -87,6 +90,8 @@ def _gateway(rt: Any) -> dict[str, Any]:
         "failure_rate": round(failed / calls, 4) if calls else 0.0,
         "p50_ms": pct(0.5),
         "p95_ms": pct(0.95),
+        "failovers": failovers,
+        "channels_open": [c["provider"] for c in rt.breaker.view() if c["open"]],
     }
 
 
@@ -125,6 +130,17 @@ def health(rt: Any) -> dict[str, Any]:
             checks.append(_check("disk", "warn", f"数据目录所在磁盘只剩 {free}% 空间"))
         else:
             checks.append(_check("database", "ok", "数据库正常"))
+    alive = [i for i in rt.cluster.instances() if i["alive"]]
+    if len(alive) > 1 and db.get("dialect") == "sqlite":
+        checks.append(
+            _check(
+                "cluster",
+                "error",
+                f"有 {len(alive)} 台服务端实例在用同一个 SQLite 文件，请改用 PostgreSQL",
+            )
+        )
+    elif len(alive) > 1:
+        checks.append(_check("cluster", "ok", f"{len(alive)} 台服务端实例在运行"))
     models = [p for p in rt.provider_rows() if getattr(p, "enabled", True)]
     checks.append(
         _check("models", "ok", f"已配置 {len(models)} 个模型服务")
@@ -132,6 +148,14 @@ def health(rt: Any) -> dict[str, Any]:
         else _check("models", "error", "没有可用的模型服务，员工的调用都会失败")
     )
     gw = _gateway(rt)
+    if gw["channels_open"]:
+        checks.append(
+            _check(
+                "channels",
+                "warn",
+                f"模型通道暂停使用（连续失败）：{'、'.join(gw['channels_open'])}，正在用备用通道",
+            )
+        )
     if gw["calls"] >= 20 and gw["failure_rate"] >= 0.2:
         checks.append(
             _check(
@@ -195,5 +219,7 @@ def health(rt: Any) -> dict[str, Any]:
         "database": db,
         "gateway": gw,
         "versions": versions,
+        "instances": len(alive),
+        "storage": rt.storage.settings().kind,
         "checked_at": now(),
     }

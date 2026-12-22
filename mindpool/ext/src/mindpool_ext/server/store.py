@@ -16,6 +16,7 @@ from typing import Any
 
 from octop.infra.utils.ulid import new_ulid
 
+from . import blobstore
 from .changes import note_changes
 
 SCHEMA = (
@@ -71,6 +72,18 @@ SCHEMA = (
         department_id  TEXT NOT NULL DEFAULT ''
     )""",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_gw_user_ts ON mindpool_gateway_usage(user_id, ts)",
+    # Tokens and calls per local day, kept as calls are metered: what quota
+    # checks read, so they stay fast however many calls the month has.
+    """CREATE TABLE IF NOT EXISTS mindpool_usage_daily (
+        day           TEXT NOT NULL,
+        user_id       BIGINT NOT NULL,
+        mode          TEXT NOT NULL,
+        department_id TEXT NOT NULL DEFAULT '',
+        calls         BIGINT NOT NULL DEFAULT 0,
+        tokens        BIGINT NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, user_id, mode, department_id)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_usage_daily_dept ON mindpool_usage_daily(department_id, day)",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_gw_ts ON mindpool_gateway_usage(ts)",
     """CREATE TABLE IF NOT EXISTS mindpool_sessions (
         id            TEXT PRIMARY KEY,
@@ -252,6 +265,8 @@ class Device:
 class MindpoolStore:
     def __init__(self, db: Any) -> None:
         self._db = db
+        # Local day of a timestamp, set by the server runtime (its time zone).
+        self.day_of: Any = None
 
     def ensure_schema(self) -> None:
         with self._db.transaction() as conn:
@@ -572,8 +587,25 @@ class MindpoolStore:
         session_id: str = "",
         project_alias: str = "",
         department_id: str = "",
+        day: str = "",
+        mode: str = "",
     ) -> None:
+        day = day or (self.day_of(now()) if self.day_of else "")
         with self._db.transaction() as conn:
+            if day and not mode:
+                r = conn.execute(
+                    "SELECT mode FROM mindpool_devices WHERE device_id = ?", (device_id,)
+                ).fetchone()
+                mode = str(_row(r)["mode"]) if r else "work"
+            if day:
+                conn.execute(
+                    "INSERT INTO mindpool_usage_daily(day, user_id, mode, department_id, calls, "
+                    "tokens) VALUES (?, ?, ?, ?, 1, ?) "
+                    "ON CONFLICT (day, user_id, mode, department_id) DO UPDATE SET "
+                    "calls = mindpool_usage_daily.calls + 1, "
+                    "tokens = mindpool_usage_daily.tokens + excluded.tokens",
+                    (day, user_id, mode, department_id, input_tokens + output_tokens),
+                )
             conn.execute(
                 "INSERT INTO mindpool_gateway_usage(id, ts, user_id, device_id, model, provider, "
                 "upstream_model, input_tokens, output_tokens, total_tokens, latency_ms, status, "
@@ -597,6 +629,61 @@ class MindpoolStore:
                     department_id,
                 ),
             )
+
+    def daily_tokens(
+        self,
+        since_day: str,
+        *,
+        user_id: int | None = None,
+        mode: str | None = None,
+        department_id: str | None = None,
+    ) -> int:
+        """Tokens from the daily totals, from ``since_day`` (YYYY-MM-DD) on."""
+        where: list[str] = ["day >= ?"]
+        args: list[Any] = [since_day]
+        for col, val in (("user_id", user_id), ("mode", mode), ("department_id", department_id)):
+            if val is not None:
+                where.append(f"{col} = ?")
+                args.append(val)
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT COALESCE(SUM(tokens), 0) AS n FROM mindpool_usage_daily WHERE "
+                + " AND ".join(where),
+                tuple(args),
+            ).fetchone()
+        return int(_row(r)["n"])
+
+    def backfill_daily(self, day_of: Any) -> int:
+        """Fill the daily totals from the call log once, when they are still empty."""
+        with self._db.connect() as conn:
+            if conn.execute("SELECT 1 FROM mindpool_usage_daily LIMIT 1").fetchone():
+                return 0
+            if not conn.execute("SELECT 1 FROM mindpool_gateway_usage LIMIT 1").fetchone():
+                return 0
+            modes = {
+                _row(r)["device_id"]: _row(r)["mode"]
+                for r in conn.execute("SELECT device_id, mode FROM mindpool_devices").fetchall()
+            }
+            rows = conn.execute(
+                "SELECT ts, user_id, device_id, department_id, total_tokens "
+                "FROM mindpool_gateway_usage"
+            ).fetchall()
+        sums: dict[tuple[str, int, str, str], list[int]] = {}
+        for r in rows:
+            d = _row(r)
+            key = (day_of(int(d["ts"])), int(d["user_id"]), modes.get(d["device_id"], "work"),
+                   str(d["department_id"] or ""))  # fmt: skip
+            acc = sums.setdefault(key, [0, 0])
+            acc[0] += 1
+            acc[1] += int(d["total_tokens"] or 0)
+        with self._db.transaction() as conn:
+            for (day, uid, mode, dept), (calls, tokens) in sums.items():
+                conn.execute(
+                    "INSERT INTO mindpool_usage_daily(day, user_id, mode, department_id, calls, "
+                    "tokens) VALUES (?, ?, ?, ?, ?, ?)",
+                    (day, uid, mode, dept, calls, tokens),
+                )
+        return len(sums)
 
     def company_tokens_since(self, since_ts: int) -> int:
         """Gateway tokens of everyone, both modes together."""
@@ -763,7 +850,9 @@ class MindpoolStore:
                         tokens,
                         int(rec.get("file_count") or 0),
                         int(rec.get("tool_count") or 0),
-                        json.dumps(rec, ensure_ascii=False),
+                        blobstore.externalize(
+                            rid, int(rec.get("ts") or ts), json.dumps(rec, ensure_ascii=False)
+                        ),
                     ),
                 )
                 added += 1
@@ -823,7 +912,7 @@ class MindpoolStore:
         if r is None:
             return None
         d = _row(r)
-        body = json.loads(d.pop("body") or "{}")
+        body = blobstore.body_of(d.pop("body"))
         from .ops import citations
 
         return {
@@ -857,12 +946,50 @@ class MindpoolStore:
         if older_than_days <= 0:
             return 0
         cutoff = now() - older_than_days * 86400
-        sql = "DELETE FROM mindpool_records WHERE ts < ? AND device_id "
-        sql += "NOT IN" if mode == "work" else "IN"
-        sql += " (SELECT device_id FROM mindpool_devices WHERE mode = 'personal')"
+        where = "WHERE ts < ? AND device_id "
+        where += "NOT IN" if mode == "work" else "IN"
+        where += " (SELECT device_id FROM mindpool_devices WHERE mode = 'personal')"
+        if blobstore.active() is not None:
+            with self._db.connect() as conn:
+                refs = [
+                    str(_row(r)["body"])
+                    for r in conn.execute(
+                        f"SELECT body FROM mindpool_records {where} AND body LIKE ?",
+                        (cutoff, '{"$ref"%'),
+                    ).fetchall()
+                ]
+            blobstore.drop(refs)
         with self._db.transaction() as conn:
-            cur = conn.execute(sql, (cutoff,))
+            cur = conn.execute(f"DELETE FROM mindpool_records {where}", (cutoff,))
             return max(int(getattr(cur, "rowcount", 0) or 0), 0)
+
+    def drop_record_bodies(self, user_id: int) -> int:
+        """Delete the stored bodies of one person's records (before their rows go)."""
+        with self._db.connect() as conn:
+            refs = [
+                str(_row(r)["body"])
+                for r in conn.execute(
+                    "SELECT body FROM mindpool_records WHERE user_id = ? AND body LIKE ?",
+                    (user_id, '{"$ref"%'),
+                ).fetchall()
+            ]
+        return blobstore.drop(refs)
+
+    def body_batch(self, inline: bool, limit: int = 200) -> list[tuple[str, int, str]]:
+        """Records whose bodies are in the database (``inline``) or in the store."""
+        cond = "NOT LIKE" if inline else "LIKE"
+        with self._db.connect() as conn:
+            return [
+                (str(_row(r)["id"]), int(_row(r)["ts"]), str(_row(r)["body"]))
+                for r in conn.execute(
+                    f"SELECT id, ts, body FROM mindpool_records WHERE body {cond} ? LIMIT ?",
+                    ('{"$ref"%', limit),
+                ).fetchall()
+            ]
+
+    def set_body(self, rid: str, body: str) -> None:
+        with self._db.transaction() as conn:
+            conn.execute("UPDATE mindpool_records SET body = ? WHERE id = ?", (body, rid))
 
     def add_consent(self, *, user_id: int, device_id: str, version: int) -> None:
         with self._db.transaction() as conn:

@@ -148,6 +148,10 @@ ROUTES: dict[str, set[str]] = {
     "PUT /doc-sources/{sid}": {_B},
     "POST /doc-sources/{sid}/delete": {_B},
     "POST /doc-sources/{sid}/sync": {_B},
+    "GET /storage": {_S},
+    "PUT /storage": {_S},
+    "POST /storage/migrate": {_S},
+    "GET /cluster": {_S, _A},
 }
 
 

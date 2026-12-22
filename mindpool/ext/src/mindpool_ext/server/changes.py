@@ -26,6 +26,8 @@ _HIDDEN = {
     "app_secret",
     "people",
     "departments",
+    "secret_key",
+    "items",
 }
 # Values that are user ids; shown as names when the log is read.
 PEOPLE = {"managers", "own_key_users", "successor_id", "system", "audit", "business"}

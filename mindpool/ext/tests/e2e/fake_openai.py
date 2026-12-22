@@ -8,7 +8,7 @@ import time
 
 import uvicorn
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 app = FastAPI()
 SEEN: list[dict[str, object]] = []
@@ -205,6 +205,19 @@ async def azure_chat(deployment: str, request: Request):  # type: ignore[no-unty
     if request.headers.get("api-key") != "az-secret" or not request.query_params.get("api-version"):
         return JSONResponse(status_code=401, content={"error": {"message": "bad azure call"}})
     return await _chat(request)
+
+
+@app.post("/down/v1/chat/completions")
+async def down() -> Response:
+    """A provider that is always overloaded, for the failover test."""
+    return Response(
+        status_code=503, content='{"error":{"message":"overloaded"}}', media_type="application/json"
+    )
+
+
+@app.get("/down/v1/models")
+async def down_models() -> dict[str, object]:
+    return {"object": "list", "data": [{"id": "fake-chat", "object": "model"}]}
 
 
 @app.post("/v1/chat/completions")

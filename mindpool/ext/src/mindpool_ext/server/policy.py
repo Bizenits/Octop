@@ -68,11 +68,21 @@ def with_check_notice(text: str, mode: str) -> str:
 _MODEL_META = ("name", "context_window", "max_tokens", "max_input_tokens", "input", "reasoning")
 
 
+class Fallback(BaseModel):
+    provider: str = Field(description="Server provider name.")
+    model: str = Field(description="Model id at that provider.")
+
+
 class ModelRoute(BaseModel):
     id: str = Field(description="Model id the work instance sees.")
     provider: str = Field(description="Server provider name that holds the key.")
     model: str = Field(description="Model id at that provider.")
     name: str | None = Field(default=None, description="Display name.")
+    fallbacks: list[Fallback] = Field(
+        default_factory=list,
+        max_length=3,
+        description="Tried in order when this channel cannot be reached or is overloaded.",
+    )
 
 
 AUTO_MODEL = "auto"
@@ -113,6 +123,12 @@ class WorkPolicy(BaseModel):
     default_model: str = Field(default="", description="Model id preselected on devices.")
     daily_token_quota: int = Field(
         default=0, ge=0, description="Tokens per user per day through the gateway; 0 = no limit."
+    )
+    calls_per_minute: int = Field(
+        default=0,
+        ge=0,
+        le=10000,
+        description="Model calls one person may make per minute, across all server instances; 0: no limit.",
     )
     record_level: RecordLevel = Field(
         default="full",
@@ -245,6 +261,13 @@ def resolve_routes(policy: WorkPolicy, provider_rows: list[Any]) -> list[dict[st
                 continue  # provider removed or not OpenAI-compatible
             entry: dict[str, Any] = {"id": r.id, "provider": r.provider, "model": r.model}
             entry.update({k: meta.get(k) for k in _MODEL_META if meta.get(k) is not None})
+            fallbacks = [
+                {"provider": f.provider, "model": f.model}
+                for f in r.fallbacks
+                if (f.provider, f.model) in by_key
+            ]
+            if fallbacks:
+                entry["fallbacks"] = fallbacks
             if r.name:
                 entry["name"] = r.name
             routes.append(entry)
@@ -374,7 +397,7 @@ def _mode_fields(policy: WorkPolicy, user_id: int) -> dict[str, Any]:
 
 def _public_route(r: dict[str, Any]) -> dict[str, Any]:
     """What a device sees: no upstream provider names or ids."""
-    return {k: v for k, v in r.items() if k not in ("provider", "model", "auto")}
+    return {k: v for k, v in r.items() if k not in ("provider", "model", "auto", "fallbacks")}
 
 
 def version_tuple(v: str) -> tuple[int, ...]:

@@ -98,7 +98,8 @@ class SpotChecks:
         while True:
             await asyncio.sleep(3600)
             try:
-                await asyncio.to_thread(self.draw_last_month)
+                if self._rt.cluster.lead("spot-checks", 3000):
+                    await asyncio.to_thread(self.draw_last_month)
             except Exception:
                 logger.exception("mindpool spot check: could not draw last month's sample")
 

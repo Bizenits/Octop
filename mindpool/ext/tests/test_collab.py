@@ -71,6 +71,7 @@ def rt(tmp_path, monkeypatch):
         rt.collab,
         rt.docsources,
         rt.analyzer.store,
+        rt.cluster,
     ):
         part.ensure_schema()
     rt.dlp.seed()

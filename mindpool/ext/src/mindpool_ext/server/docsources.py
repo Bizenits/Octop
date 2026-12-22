@@ -673,7 +673,8 @@ class DocSources:
         while True:
             await asyncio.sleep(CHECK_EVERY)
             try:
-                await self.run_due()
+                if self.rt.cluster.lead("doc-sources", 3600):
+                    await self.run_due()
             except asyncio.CancelledError:
                 raise
             except Exception:

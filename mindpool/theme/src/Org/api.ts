@@ -102,7 +102,17 @@ export interface Health {
   level: "ok" | "warn" | "error";
   checks: HealthCheck[];
   database: { dialect: string; ok: boolean; size_mb?: number; disk_free_gb?: number; disk_free_percent?: number };
-  gateway: { calls: number; failed: number; failure_rate: number; p50_ms: number; p95_ms: number };
+  gateway: {
+    calls: number;
+    failed: number;
+    failure_rate: number;
+    p50_ms: number;
+    p95_ms: number;
+    failovers?: number;
+    channels_open?: string[];
+  };
+  instances?: number;
+  storage?: string;
   versions: Versions;
   checked_at: number;
 }

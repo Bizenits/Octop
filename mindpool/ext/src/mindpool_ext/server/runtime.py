@@ -14,6 +14,8 @@ from .access import Access
 from .admin_log import AdminLog
 from .alerts import Alerts
 from .audit import Audit
+from .channels import Breaker
+from .cluster import Cluster
 from .collab import Collab
 from .company_knowledge import CompanyKnowledge
 from .departments import CompanyQuota, Department, Departments, effective_policy
@@ -26,6 +28,7 @@ from .orgsync import OrgSync
 from .policy import PersonalPolicy, WorkPolicy, with_check_notice
 from .privacy import PrivacyStore
 from .spotcheck import SpotChecks
+from .storage import Storage
 from .store import MindpoolStore
 from .twins import Twins
 
@@ -34,6 +37,8 @@ class ServerRuntime:
     def __init__(self, server: Any) -> None:
         self.server = server
         self.store = MindpoolStore(server.services.db)
+        self.cluster = Cluster(server.services.db)
+        self.store.day_of = self.day_of
         self.departments = Departments(server)
         self.alerts = Alerts(self)
         self.admin_log = AdminLog(self)
@@ -54,6 +59,8 @@ class ServerRuntime:
         self.twins = Twins(self)
         self.orgsync = OrgSync(self)
         self.ops = Ops(self)
+        self.breaker = Breaker()
+        self.storage = Storage(self)
         self.collab = Collab(self)
         self.docsources = DocSources(self)
         self._http: httpx.AsyncClient | None = None
@@ -66,6 +73,8 @@ class ServerRuntime:
 
     async def start(self) -> None:
         self.store.ensure_schema()
+        self.cluster.ensure_schema()
+        self.store.backfill_daily(self.day_of)
         self.releases.ensure_schema()
         self.departments.store.ensure_schema()
         self.alerts.ensure_schema()
@@ -87,6 +96,7 @@ class ServerRuntime:
         self.orgsync.start()
         self.collab.start()
         self.docsources.start()
+        self.storage.start()
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
 
     async def stop(self) -> None:
@@ -96,6 +106,7 @@ class ServerRuntime:
         await self.ops.stop()
         await self.collab.stop()
         await self.docsources.stop()
+        await self.storage.stop()
         await self.twins.stop()
         await self.alerts.stop()
         if self._http is not None:
@@ -145,6 +156,15 @@ class ServerRuntime:
             tz = ZoneInfo("UTC")
         return datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
 
+    def today(self) -> str:
+        return self.local_midnight().strftime("%Y-%m-%d")
+
+    def month_first(self) -> str:
+        return self.local_midnight().strftime("%Y-%m-01")
+
+    def day_of(self, ts: int) -> str:
+        return datetime.fromtimestamp(ts, self.local_midnight().tzinfo).strftime("%Y-%m-%d")
+
     def day_start(self) -> int:
         return int(self.local_midnight().timestamp())
 
@@ -161,7 +181,7 @@ class ServerRuntime:
                 subject=f"{user_id}/{mode}",
                 label=self.user_label(user_id),
                 period=today.strftime("%Y-%m-%d"),
-                used=self.store.tokens_since(user_id, self.day_start(), mode),
+                used=self.store.daily_tokens(self.today(), user_id=user_id, mode=mode),
                 quota=policy.daily_token_quota,
             )
         if dept is not None and dept.config.monthly_token_quota > 0:
@@ -170,7 +190,7 @@ class ServerRuntime:
                 subject=dept.group_id,
                 label=dept.name,
                 period=today.strftime("%Y-%m"),
-                used=self.store.department_tokens_since(dept.group_id, self.month_start()),
+                used=self.store.daily_tokens(self.month_first(), department_id=dept.group_id),
                 quota=dept.config.monthly_token_quota,
             )
 
@@ -181,7 +201,7 @@ class ServerRuntime:
                 subject="all",
                 label="",
                 period=today.strftime("%Y-%m"),
-                used=self.store.company_tokens_since(self.month_start()),
+                used=self.store.daily_tokens(self.month_first()),
                 quota=company,
             )
 

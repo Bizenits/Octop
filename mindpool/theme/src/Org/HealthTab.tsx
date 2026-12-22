@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, App, Button, Card, Col, List, Row, Statistic, Table, Tag, Typography } from "antd";
 import dayjs from "dayjs";
 import { orgApi, type Health } from "./api";
+import ClusterPanel from "../Reliability/ClusterPanel";
 import "../i18n";
 
 const LEVEL = { ok: "success", warn: "warning", error: "error" } as const;
@@ -55,6 +56,11 @@ export default function HealthTab() {
         <Col span={6}>
           <Card size="small">
             <Statistic title={t("mindpool.health.failed")} value={h.gateway.failed} suffix={`(${(h.gateway.failure_rate * 100).toFixed(1)}%)`} />
+            {h.gateway.failovers ? (
+              <Typography.Text type="secondary">
+                {t("mindpool.reliability.failovers")}：{h.gateway.failovers}
+              </Typography.Text>
+            ) : null}
           </Card>
         </Col>
         <Col span={6}>
@@ -111,6 +117,7 @@ export default function HealthTab() {
           { title: t("mindpool.health.count"), dataIndex: "count" },
         ]}
       />
+    <ClusterPanel />
     </>
   );
 }

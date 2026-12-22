@@ -209,9 +209,18 @@ export interface Device {
 }
 
 export interface WorkPolicy {
-  models: { id: string; provider: string; model: string; name?: string | null }[];
+  models: {
+    id: string;
+    provider: string;
+    model: string;
+    name?: string | null;
+    /** Tried in order when this channel fails (batch 16). */
+    fallbacks?: { provider: string; model: string }[];
+  }[];
   default_model: string;
   daily_token_quota: number;
+  /** Calls per person per minute; 0 means no limit (batch 16). */
+  calls_per_minute?: number;
   record_level: RecordLevel;
   retention_days: number;
   redact_patterns: string[];

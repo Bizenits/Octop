@@ -9,6 +9,7 @@ import i18n from "i18next";
 import { companyEn, companyZh } from "./i18nCompany";
 import { complianceEn, complianceZh } from "./i18nCompliance";
 import { collabEn, collabZh } from "./i18nCollab";
+import { reliabilityEn, reliabilityZh } from "./i18nReliability";
 import { opsEn, opsZh } from "./i18nOps";
 import { orgEn, orgZh } from "./i18nOrg";
 import { projectToolsEn, projectToolsZh } from "./i18nProjectTools";
@@ -19,6 +20,7 @@ const zh = {
   ...orgZh,
   ...opsZh,
   ...collabZh,
+  ...reliabilityZh,
   ...projectToolsZh,
   nav: {
     home: "任务工作台",
@@ -485,6 +487,7 @@ const en: typeof zh = {
   ...orgEn,
   ...opsEn,
   ...collabEn,
+  ...reliabilityEn,
   ...projectToolsEn,
   nav: { home: "Task workbench", projects: "Projects", work: "Work mode", admin: "Enrollment", mode: "Switch mode", records: "My work records", profile: "My profile", connect: "Company connection" },
   work: {

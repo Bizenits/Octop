@@ -92,9 +92,7 @@ async def chat_completions(request: Request) -> Response:
     rows = rt.provider_rows()
     route = next((r for r in resolve_routes(policy, rows) if r["id"] == requested), None)
     if route is None:
-        return _error(
-            403, f"model {requested!r} is not offered by the company", "model_not_allowed"
-        )
+        return _error(400, f"公司没有开放模型 {requested}，请换一个模型", "model_not_allowed")
 
     if policy.daily_token_quota > 0:
         # Work and personal mode each have their own daily quota.

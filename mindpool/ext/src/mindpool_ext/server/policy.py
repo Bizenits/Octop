@@ -7,8 +7,10 @@ resolved model list and the gateway address.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -17,7 +19,15 @@ from ..records_shape import RecordLevel
 DEFAULT_NOTICE = (
     "工作模式会把你的工作过程记录到公司服务器：每次向 AI 提的问题、AI 的回答和思考过程、"
     "用到的工具，以及 AI 新建或修改的文件内容。上传前会在本机去掉密钥、密码、证件号和银行卡号。"
-    "这些记录用于公司知识积累、经验沉淀和工作能力评估的参考，你本人可以随时查看自己的记录。"
+    "这些记录用于公司知识积累、经验沉淀和工作能力评估的参考；管理员和你部门的主管可以查看，每次查看都会留痕。"
+    "你本人可以随时查看自己的记录。"
+)
+
+# Default texts of earlier versions, saved as is by servers that kept them.
+OLD_DEFAULT_NOTICES = (
+    "工作模式会把你的工作过程记录到公司服务器：每次向 AI 提的问题、AI 的回答和思考过程、"
+    "用到的工具，以及 AI 新建或修改的文件内容。上传前会在本机去掉密钥、密码、证件号和银行卡号。"
+    "这些记录用于公司知识积累、经验沉淀和工作能力评估的参考，你本人可以随时查看自己的记录。",
 )
 
 DEFAULT_PERSONAL_NOTICE = (
@@ -36,6 +46,35 @@ class ModelRoute(BaseModel):
     provider: str = Field(description="Server provider name that holds the key.")
     model: str = Field(description="Model id at that provider.")
     name: str | None = Field(default=None, description="Display name.")
+
+
+AUTO_MODEL = "auto"
+
+
+class AutoModel(BaseModel):
+    """The "auto" model: picks a real one per call from its images and length."""
+
+    enabled: bool = False
+    text_model: str = Field(default="", max_length=200, description="Model id for ordinary calls.")
+    vision_model: str = Field(default="", max_length=200, description="When a message has images.")
+    long_model: str = Field(default="", max_length=200, description="When the call is long.")
+    long_chars: int = Field(
+        default=60_000, ge=1_000, le=10_000_000, description="Characters that count as long."
+    )
+
+
+class CommandRule(BaseModel):
+    pattern: str = Field(min_length=1, max_length=500, description="Regular expression.")
+    description: str = Field(default="", max_length=200)
+
+    @field_validator("pattern")
+    @classmethod
+    def _valid(cls, v: str) -> str:
+        try:
+            re.compile(v)
+        except re.error as exc:
+            raise ValueError(f"bad command rule {v!r}: {exc}") from exc
+        return v
 
 
 class WorkPolicy(BaseModel):
@@ -78,6 +117,23 @@ class WorkPolicy(BaseModel):
     approval_tools: list[str] = Field(
         default_factory=lambda: ["delete"],
         description="Tools that wait for the employee's approval on every call.",
+    )
+    auto_model: AutoModel = Field(default_factory=AutoModel)
+    connector_access: Literal["all", "listed"] = Field(
+        default="all", description="Which connectors work mode may use: all, or ``connectors``."
+    )
+    connectors: list[str] = Field(
+        default_factory=list, max_length=200, description="Allowed connector kinds when listed."
+    )
+    command_guard: Literal["warn", "require_approval", "block"] = Field(
+        default="warn",
+        description="What happens to a dangerous command in work mode: only logged, "
+        "waits for the employee, or refused.",
+    )
+    command_rules: list[CommandRule] = Field(
+        default_factory=list,
+        max_length=100,
+        description="Company rules added to the built-in dangerous-command rules.",
     )
 
     @field_validator("redact_patterns")
@@ -137,8 +193,8 @@ class PersonalPolicy(WorkPolicy):
 def _is_openai_protocol(kind: str) -> bool:
     from octop.infra.agents.providers.store import KIND_TO_PROTOCOL
 
-    # Azure needs deployment URLs and an api-key header; not routed yet.
-    return kind != "azure" and KIND_TO_PROTOCOL.get(kind, kind) == "openai"
+    # Azure speaks the same protocol at its own addresses (see upstream.py).
+    return bool(KIND_TO_PROTOCOL.get(kind, kind) == "openai")
 
 
 def server_chat_models(provider_rows: list[Any]) -> list[dict[str, Any]]:
@@ -165,7 +221,7 @@ def resolve_routes(policy: WorkPolicy, provider_rows: list[Any]) -> list[dict[st
             if r.name:
                 entry["name"] = r.name
             routes.append(entry)
-        return routes
+        return _with_auto(policy, routes)
     counts: dict[str, int] = {}
     for m in available:
         counts[m["model"]] = counts.get(m["model"], 0) + 1
@@ -174,7 +230,64 @@ def resolve_routes(policy: WorkPolicy, provider_rows: list[Any]) -> list[dict[st
         auto: dict[str, Any] = {"id": mid, "provider": m["provider_name"], "model": m["model"]}
         auto.update({k: m.get(k) for k in _MODEL_META if m.get(k) is not None})
         routes.append(auto)
-    return routes
+    return _with_auto(policy, routes)
+
+
+def _with_auto(policy: WorkPolicy, routes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Put the "auto" entry first when it is on and has something to pick from."""
+    auto = policy.auto_model
+    by_id = {r["id"]: r for r in routes}
+    if not auto.enabled or not routes or AUTO_MODEL in by_id:
+        return routes
+    text = by_id.get(auto.text_model) or routes[0]
+    vision = by_id.get(auto.vision_model) or text
+    long = by_id.get(auto.long_model) or text
+    entry: dict[str, Any] = {
+        "id": AUTO_MODEL,
+        "provider": "",
+        "model": "",
+        "name": "自动选择",
+        "auto": {
+            "text": text["id"],
+            "vision": vision["id"],
+            "long": long["id"],
+            "long_chars": auto.long_chars,
+        },
+    }
+    if vision.get("input") is not None:
+        entry["input"] = vision["input"]
+    if long.get("context_window") is not None:
+        entry["context_window"] = long["context_window"]
+    return [entry, *routes]
+
+
+def _content_size(content: Any) -> tuple[int, bool]:
+    """``(text characters, has images)`` of one message's content."""
+    if isinstance(content, str):
+        return len(content), False
+    size, image = 0, False
+    for part in content if isinstance(content, list) else []:
+        if not isinstance(part, dict):
+            continue
+        if "image" in str(part.get("type") or ""):
+            image = True
+        else:
+            size += len(str(part.get("text") or ""))
+    return size, image
+
+
+def pick_auto(route: dict[str, Any], body: dict[str, Any]) -> str:
+    """The model id the "auto" entry stands for in this call."""
+    size, image = 0, False
+    for m in body.get("messages") or []:
+        if isinstance(m, dict):
+            n, has = _content_size(m.get("content"))
+            size += n
+            image = image or has
+    auto = route["auto"]
+    if image:
+        return str(auto["vision"])
+    return str(auto["long"] if size >= int(auto["long_chars"]) else auto["text"])
 
 
 def build_bundle(
@@ -187,7 +300,7 @@ def build_bundle(
     routes = resolve_routes(policy, provider_rows)
     ids = [r["id"] for r in routes]
     default = policy.default_model if policy.default_model in ids else (ids[0] if ids else "")
-    return {
+    bundle = {
         "version": version,
         "gateway": {"base_url": gateway_url, "models": [_public_route(r) for r in routes]},
         "default_model": default,
@@ -201,11 +314,24 @@ def build_bundle(
         "approval_tools": list(policy.approval_tools),
         **_mode_fields(policy, user_id),
     }
+    # Changes when anything in the bundle does, also when the person's
+    # department (and not the company policy's version) changed.
+    raw = json.dumps(bundle, sort_keys=True, ensure_ascii=False)
+    bundle["revision"] = hashlib.sha256(raw.encode()).hexdigest()[:16]
+    return bundle
 
 
 def _mode_fields(policy: WorkPolicy, user_id: int) -> dict[str, Any]:
     if not isinstance(policy, PersonalPolicy):
-        return {"mode": "work", "upload_records": True, "own_keys": False}
+        return {
+            "mode": "work",
+            "upload_records": True,
+            "own_keys": False,
+            # null: every connector.
+            "connectors": list(policy.connectors) if policy.connector_access == "listed" else None,
+            "command_guard": policy.command_guard,
+            "command_rules": [r.model_dump() for r in policy.command_rules],
+        }
     own = policy.own_keys_for(user_id)
     return {
         "mode": "personal",
@@ -218,7 +344,7 @@ def _mode_fields(policy: WorkPolicy, user_id: int) -> dict[str, Any]:
 
 def _public_route(r: dict[str, Any]) -> dict[str, Any]:
     """What a device sees: no upstream provider names or ids."""
-    return {k: v for k, v in r.items() if k not in ("provider", "model")}
+    return {k: v for k, v in r.items() if k not in ("provider", "model", "auto")}
 
 
 def version_tuple(v: str) -> tuple[int, ...]:
@@ -227,3 +353,13 @@ def version_tuple(v: str) -> tuple[int, ...]:
         digits = "".join(ch for ch in p if ch.isdigit())
         parts.append(int(digits) if digits else 0)
     return tuple(parts)
+
+
+def connector_kinds() -> list[dict[str, str]]:
+    """Connector kinds an allow list can name, custom MCP servers included."""
+    from octop.infra.connectors.catalog import list_catalog
+
+    out = [{"kind": e.kind, "label": str(e.name.resolve("zh")) or e.kind} for e in list_catalog()]
+    if not any(k["kind"] == "custom-mcp" for k in out):
+        out.append({"kind": "custom-mcp", "label": "自定义 MCP"})
+    return out

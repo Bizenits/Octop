@@ -229,8 +229,13 @@ def install_lock_middleware(app: Any, rt: ClientRuntime) -> None:
                         "message": rt.state.last_error or "工作模式已锁定",
                     },
                 )
+            write = request.method not in ("GET", "HEAD", "OPTIONS")
+            if write and (reason := rt.rules.refuse(path)):
+                return JSONResponse(
+                    status_code=403, content={"code": "MINDPOOL_MANAGED", "message": reason}
+                )
             if (
-                request.method not in ("GET", "HEAD", "OPTIONS")
+                write
                 and path.startswith(_MODEL_SETTINGS)
                 and not path.startswith(_PROVIDER_WRITE_ALLOW)
                 and rt.state.device_token

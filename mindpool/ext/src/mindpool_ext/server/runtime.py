@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import Request
 
+from .alerts import Alerts
+from .departments import Department, Departments, effective_policy
 from .policy import PersonalPolicy, WorkPolicy
+from .privacy import PrivacyStore
 from .store import MindpoolStore
 
 
@@ -16,6 +21,9 @@ class ServerRuntime:
     def __init__(self, server: Any) -> None:
         self.server = server
         self.store = MindpoolStore(server.services.db)
+        self.departments = Departments(server)
+        self.alerts = Alerts(self)
+        self.privacy = PrivacyStore(server.services.db)
         from .releases import ReleaseStore
 
         self.releases = ReleaseStore(server.services.db)
@@ -33,11 +41,15 @@ class ServerRuntime:
     async def start(self) -> None:
         self.store.ensure_schema()
         self.releases.ensure_schema()
+        self.departments.store.ensure_schema()
+        self.alerts.ensure_schema()
+        self.privacy.ensure_schema()
         self.analyzer.start()
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
 
     async def stop(self) -> None:
         await self.analyzer.stop()
+        await self.alerts.stop()
         if self._http is not None:
             await self._http.aclose()
             self._http = None
@@ -54,6 +66,51 @@ class ServerRuntime:
             return (PersonalPolicy.model_validate(body) if body else PersonalPolicy()), version
         body, version = self.store.get_policy()
         return (WorkPolicy.model_validate(body) if body else WorkPolicy()), version
+
+    def policy_for(
+        self, user_id: int, mode: str = "work"
+    ) -> tuple[WorkPolicy, int, Department | None]:
+        """The policy with this person's department settings, and their first department."""
+        base, version = self.policy(mode)
+        mine = self.departments.of_user(user_id)
+        overrides = [d.config.personal if mode == "personal" else d.config.work for d in mine]
+        return effective_policy(base, overrides), version, (mine[0] if mine else None)
+
+    def _local_midnight(self) -> datetime:
+        try:
+            tz = ZoneInfo(self.timezone())
+        except (ZoneInfoNotFoundError, ValueError):
+            tz = ZoneInfo("UTC")
+        return datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def day_start(self) -> int:
+        return int(self._local_midnight().timestamp())
+
+    def month_start(self) -> int:
+        return int(self._local_midnight().replace(day=1).timestamp())
+
+    def check_quotas(self, user_id: int, mode: str) -> None:
+        """After a call: raise the 80% and 100% alerts it crossed."""
+        policy, _, dept = self.policy_for(user_id, mode)
+        today = self._local_midnight()
+        if policy.daily_token_quota > 0:
+            self.alerts.raise_if_crossed(
+                scope="user",
+                subject=f"{user_id}/{mode}",
+                label=self.user_label(user_id),
+                period=today.strftime("%Y-%m-%d"),
+                used=self.store.tokens_since(user_id, self.day_start(), mode),
+                quota=policy.daily_token_quota,
+            )
+        if dept is not None and dept.config.monthly_token_quota > 0:
+            self.alerts.raise_if_crossed(
+                scope="department",
+                subject=dept.group_id,
+                label=dept.name,
+                period=today.strftime("%Y-%m"),
+                used=self.store.department_tokens_since(dept.group_id, self.month_start()),
+                quota=dept.config.monthly_token_quota,
+            )
 
     def maybe_purge_records(self) -> None:
         """Apply the retention setting, at most once an hour."""
@@ -74,6 +131,8 @@ class ServerRuntime:
         return str(getattr(cfg, "default_timezone", "") or "UTC")
 
     def user_label(self, user_id: int) -> str:
+        if user_id == 0:
+            return "（数据已删除的员工）"
         row = self.server.services.user_repo.get(user_id)
         if row is None:
             return f"#{user_id}"

@@ -22,5 +22,5 @@ extend = "../../pyproject.toml"
 
 [tool.ruff.lint.per-file-ignores]
 # FastAPI dependencies are declared as argument defaults.
-"src/mindpool_ext/**/routes.py" = ["B008"]
+"src/mindpool_ext/**/*routes.py" = ["B008"]
 "src/mindpool_ext/server/releases.py" = ["B008"]

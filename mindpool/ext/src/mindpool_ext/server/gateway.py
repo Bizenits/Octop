@@ -11,17 +11,17 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
-from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .auth import DeviceAuthError, authenticate_device
-from .policy import WorkPolicy, resolve_routes
+from .policy import AUTO_MODEL, pick_auto, resolve_routes
 from .runtime import ServerRuntime
+from .store import Device
+from .upstream import chat_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +35,6 @@ def _error(status: int, message: str, code: str) -> JSONResponse:
         status_code=status,
         content={"error": {"message": message, "type": "mindpool_gateway", "code": code}},
     )
-
-
-def _day_start(tz_name: str) -> int:
-    try:
-        tz = ZoneInfo(tz_name)
-    except (ZoneInfoNotFoundError, ValueError):
-        tz = ZoneInfo("UTC")
-    now = datetime.now(tz)
-    return int(now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
 
 
 def _usage_of(payload: dict[str, Any]) -> tuple[int, int]:
@@ -60,7 +51,7 @@ async def list_models(request: Request) -> Response:
         auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _error(exc.status, exc.message, exc.code)
-    policy, _ = rt.policy(auth.device.mode)
+    policy, _, _ = rt.policy_for(auth.device.user_id, auth.device.mode)
     routes = resolve_routes(policy, rt.provider_rows())
     data = [{"id": r["id"], "object": "model", "owned_by": "mindpool"} for r in routes]
     return JSONResponse({"object": "list", "data": data})
@@ -86,37 +77,39 @@ async def chat_completions(request: Request) -> Response:
         # Fail closed: a model call must belong to a registered work session.
         return _error(403, "work session is not registered", "session_not_registered")
 
-    policy: WorkPolicy
-    policy, _ = rt.policy(auth.device.mode)
+    policy, _, dept = rt.policy_for(auth.device.user_id, auth.device.mode)
     requested = str(body.get("model") or "")
     rows = rt.provider_rows()
-    route = next((r for r in resolve_routes(policy, rows) if r["id"] == requested), None)
+    routes = {r["id"]: r for r in resolve_routes(policy, rows)}
+    route = routes.get(requested)
+    if route is not None and requested == AUTO_MODEL and "auto" in route:
+        route = routes[pick_auto(route, body)]
     if route is None:
         return _error(400, f"公司没有开放模型 {requested}，请换一个模型", "model_not_allowed")
 
     if policy.daily_token_quota > 0:
         # Work and personal mode each have their own daily quota.
-        used = rt.store.tokens_since(
-            auth.device.user_id, _day_start(rt.timezone()), auth.device.mode
-        )
+        used = rt.store.tokens_since(auth.device.user_id, rt.day_start(), auth.device.mode)
         if used >= policy.daily_token_quota:
             # 400, not 429 or 403: model clients retry a 429 over and over, and
             # Octop shows any 401/403 as "check your API key". A 400 reaches the
             # employee as "模型调用失败：<this message>".
             return _error(400, "今天的 AI 额度已用完，明天零点后自动恢复", "quota_exceeded")
 
+    if dept is not None and dept.config.monthly_token_quota > 0:
+        spent = rt.store.department_tokens_since(dept.group_id, rt.month_start())
+        if spent >= dept.config.monthly_token_quota:
+            return _error(
+                400,
+                f"部门“{dept.name}”本月的 AI 额度已用完，请联系部门主管或管理员",
+                "department_quota_exceeded",
+            )
+
     provider = next((p for p in rows if p.name == route["provider"]), None)
     if provider is None or not provider.api_key:
         return _error(503, "upstream provider is not configured", "upstream_missing")
 
-    from octop.infra.agents.providers.probe import provider_headers
-
-    base_url = (provider.base_url or "https://api.openai.com/v1").rstrip("/")
-    headers = {
-        **provider_headers(provider),
-        "Authorization": f"Bearer {provider.api_key}",
-        "Content-Type": "application/json",
-    }
+    url, headers = chat_endpoint(provider, route["model"])
     upstream_body = dict(body)
     upstream_body["model"] = route["model"]
     stream = bool(upstream_body.get("stream"))
@@ -125,8 +118,7 @@ async def chat_completions(request: Request) -> Response:
         opts["include_usage"] = True
         upstream_body["stream_options"] = opts
 
-    meter = _Meter(rt, auth.device.user_id, auth.device.device_id, route, session)
-    url = f"{base_url}/chat/completions"
+    meter = _Meter(rt, auth.device, route, session, dept.group_id if dept else "")
     client = rt.http()
     if not stream:
         try:
@@ -199,15 +191,15 @@ class _Meter:
     def __init__(
         self,
         rt: ServerRuntime,
-        user_id: int,
-        device_id: str,
+        device: Device,
         route: dict[str, Any],
         session: dict[str, Any],
+        department_id: str,
     ):
         self._rt = rt
         self._session = session
-        self._user_id = user_id
-        self._device_id = device_id
+        self._device = device
+        self._department_id = department_id
         self._route = route
         self._t0 = time.monotonic()
         self._in = 0
@@ -225,8 +217,8 @@ class _Meter:
         self._done = True
         try:
             self._rt.store.record_gateway_call(
-                user_id=self._user_id,
-                device_id=self._device_id,
+                user_id=self._device.user_id,
+                device_id=self._device.device_id,
                 model=self._route["id"],
                 provider=self._route["provider"],
                 upstream_model=self._route["model"],
@@ -236,6 +228,8 @@ class _Meter:
                 status=status,
                 session_id=str(self._session.get("session_id", "")),
                 project_alias=str(self._session.get("project_alias", "")),
+                department_id=self._department_id,
             )
+            self._rt.check_quotas(self._device.user_id, self._device.mode)
         except Exception:
             logger.exception("mindpool gateway: could not record usage")

@@ -18,7 +18,7 @@ export OCTOP_HOME="$ROOT/server"
 "$OCTOP" init --admin-username admin --admin-password 'Adm1n-pass-123!' --yes >/dev/null
 "$OCTOP" user create alice --password 'Alice-pass-123!' --role user >/dev/null
 "$OCTOP" provider create --name upstream --kind openai --base-url http://127.0.0.1:19100/v1 --api-key sk-upstream-secret --models '[{"id":"fake-chat","name":"Fake Chat","context_window":32000}]' >/dev/null
-OCTOP_THEME=$(theme "$OCTOP_HOME") MINDPOOL_ROLE=server OCTOP_PORT=18090 nohup "$OCTOP" run > "$ROOT/logs/server.log" 2>&1 &
+OCTOP_THEME=$(theme "$OCTOP_HOME") MINDPOOL_ROLE=server MINDPOOL_ALERT_HOSTS=127.0.0.1 OCTOP_PORT=18090 nohup "$OCTOP" run > "$ROOT/logs/server.log" 2>&1 &
 # Company sign-in: point the server's OIDC login at the fake identity provider.
 for _ in $(seq 1 60); do curl -sf http://127.0.0.1:18090/api/mindpool/info >/dev/null 2>&1 && break; sleep 1; done
 ADT=$(curl -s -X POST http://127.0.0.1:18090/api/auth/login -H 'content-type: application/json' -d '{"username":"admin","password":"Adm1n-pass-123!"}' | "$PY" -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')

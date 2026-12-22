@@ -18,7 +18,14 @@ from .. import catalog as company_catalog
 from ..records_shape import Redactor, shape_record
 from .analysis import AnalysisSettings, profile
 from .auth import DeviceAuthError, authenticate_device
-from .policy import PersonalPolicy, WorkPolicy, build_bundle, resolve_routes, server_chat_models
+from .policy import (
+    PersonalPolicy,
+    WorkPolicy,
+    build_bundle,
+    connector_kinds,
+    resolve_routes,
+    server_chat_models,
+)
 from .runtime import ServerRuntime
 from .store import ENROLL_TTL_SECONDS, now
 
@@ -178,12 +185,13 @@ async def device_bundle(request: Request) -> Any:
         auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
-    policy, version = rt.policy(auth.device.mode)
+    policy, version, dept = rt.policy_for(auth.device.user_id, auth.device.mode)
     bundle = build_bundle(
         policy, version, rt.provider_rows(), GATEWAY_PATH, user_id=auth.device.user_id
     )
     bundle["device"] = auth.device.public()
     bundle["user"] = {"id": auth.device.user_id, "label": rt.user_label(auth.device.user_id)}
+    bundle["department"] = dept.name if dept else ""
     bundle["server_version"] = __version__
     return bundle
 
@@ -304,7 +312,7 @@ async def device_consent(body: ConsentBody, request: Request) -> Any:
 # ── The signed-in user's own work records ────────────────────────────────────
 
 
-def _page(limit: int, offset: int) -> tuple[int, int]:
+def page(limit: int, offset: int) -> tuple[int, int]:
     return max(1, min(limit, 200)), max(0, offset)
 
 
@@ -317,7 +325,7 @@ async def my_records(
     offset: int = 0,
     user: Any = Depends(current_user),
 ) -> list[dict[str, Any]]:
-    lim, off = _page(limit, offset)
+    lim, off = page(limit, offset)
     return _rt(request).store.list_records(
         user_id=int(user.id), project=project, q=q, limit=lim, offset=off
     )
@@ -364,6 +372,8 @@ async def admin_devices(
     labels: dict[int, str] = {}
     out = []
     for d in rt.store.list_devices():
+        if not d.user_id:
+            continue  # what is left after an employee's data was deleted
         if d.user_id not in labels:
             labels[d.user_id] = rt.user_label(d.user_id)
         out.append({**d.public(), "user_label": labels[d.user_id]})
@@ -390,6 +400,7 @@ async def admin_get_policy(request: Request, _: Any = Depends(require_admin())) 
             {"provider": m["provider_name"], "model": m["model"], "name": m.get("name")}
             for m in server_chat_models(rows)
         ],
+        "connector_kinds": connector_kinds(),
     }
 
 
@@ -449,7 +460,7 @@ def _user_choices(rt: Any) -> list[dict[str, Any]]:
     """People who enrolled a device, for picking own-key grants."""
     seen: dict[int, dict[str, Any]] = {}
     for d in rt.store.list_devices():
-        if d.user_id not in seen:
+        if d.user_id and d.user_id not in seen:
             seen[d.user_id] = {"id": d.user_id, "label": rt.user_label(d.user_id)}
     return sorted(seen.values(), key=lambda u: str(u["label"]))
 
@@ -514,7 +525,7 @@ async def admin_records(
 ) -> list[dict[str, Any]]:
     rt = _rt(request)
     rt.maybe_purge_records()
-    lim, off = _page(limit, offset)
+    lim, off = page(limit, offset)
     rows = rt.store.list_records(user_id=user_id, project=project, q=q, limit=lim, offset=off)
     rt.store.log_record_view(
         viewer_id=int(viewer.id), owner_id=user_id or 0, record_id="", action="list"
@@ -657,12 +668,14 @@ async def admin_export_knowledge(request: Request, _: Any = Depends(require_admi
     )
 
 
-def _profile_for(rt: ServerRuntime, user_id: int, days: int) -> dict[str, Any]:
+def profile_for(rt: ServerRuntime, user_id: int, days: int, mode: str = "") -> dict[str, Any]:
     since = _since(days)
     store = rt.analyzer.store
+    records = store.records_for(user_id, since, mode)
+    ids = {r["id"] for r in records}
     p = profile(
-        store.records_for(user_id, since),
-        store.assessments_for(user_id, since),
+        records,
+        [a for a in store.assessments_for(user_id, since) if not mode or a["record_id"] in ids],
         store.approved_counts(since).get(user_id, 0),
     )
     p.update({"user_id": user_id, "user_label": rt.user_label(user_id), "days": days})
@@ -673,18 +686,21 @@ def _profile_for(rt: ServerRuntime, user_id: int, days: int) -> dict[str, Any]:
 async def my_profile(
     request: Request, days: int = 30, user: Any = Depends(current_user)
 ) -> dict[str, Any]:
-    return _profile_for(_rt(request), int(user.id), days)
+    return profile_for(_rt(request), int(user.id), days)
 
 
-@admin.get("/profiles", summary="Everyone's work at a glance")
-async def admin_profiles(
-    request: Request, days: int = 30, viewer: Any = Depends(require_admin())
+def people_overview(
+    rt: ServerRuntime, days: int, user_ids: set[int] | None = None
 ) -> dict[str, Any]:
-    rt = _rt(request)
+    """Work at a glance per person; ``user_ids`` limits it to a department's work mode."""
     since = _since(days)
     store = rt.analyzer.store
-    records = store.records_for(None, since)
+    records = store.records_for(None, since, "" if user_ids is None else "work")
     scores = store.assessments_for(None, since)
+    if user_ids is not None:
+        records = [r for r in records if int(r["user_id"]) in user_ids]
+        ids = {r["id"] for r in records}
+        scores = [a for a in scores if a["record_id"] in ids]
     approved = store.approved_counts(since)
     by_user: dict[int, dict[str, Any]] = {}
     daily: dict[str, dict[str, int]] = {}
@@ -741,12 +757,21 @@ async def admin_profiles(
             }
         )
     rows.sort(key=lambda r: r["records"], reverse=True)
-    rt.store.log_record_view(viewer_id=int(viewer.id), owner_id=0, record_id="", action="profiles")
     return {
         "days": days,
         "people": rows,
         "daily": [{"day": k, **v} for k, v in sorted(daily.items())],
     }
+
+
+@admin.get("/profiles", summary="Everyone's work at a glance")
+async def admin_profiles(
+    request: Request, days: int = 30, viewer: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    out = people_overview(rt, days)
+    rt.store.log_record_view(viewer_id=int(viewer.id), owner_id=0, record_id="", action="profiles")
+    return out
 
 
 @admin.get("/profiles/{user_id}", summary="One person's work profile (the view is logged)")
@@ -757,16 +782,22 @@ async def admin_profile(
     rt.store.log_record_view(
         viewer_id=int(viewer.id), owner_id=user_id, record_id="", action="profile"
     )
-    return _profile_for(rt, user_id, days)
+    return profile_for(rt, user_id, days)
 
 
 # ── Company catalog of skill packages and experts (../catalog.py) ────────────
 
 
-def _catalog_items(rt: ServerRuntime) -> list[dict[str, Any]]:
+def _catalog_entries(rt: ServerRuntime, user_id: int) -> list[dict[str, Any]]:
+    """Catalog entries for this person: everyone's, and their departments' own."""
+    mine = {d.group_id for d in rt.departments.of_user(user_id)}
+    return [e for e in rt.store.catalog() if not e["group_ids"] or mine & set(e["group_ids"])]
+
+
+def _catalog_items(rt: ServerRuntime, user_id: int | None = None) -> list[dict[str, Any]]:
     """Published entries that still exist, with name, description and content hash."""
     items = []
-    for entry in rt.store.catalog():
+    for entry in rt.store.catalog() if user_id is None else _catalog_entries(rt, user_id):
         try:
             meta, files = company_catalog.read_item(rt.server, entry["kind"], entry["ref_id"])
         except LookupError:
@@ -777,6 +808,7 @@ def _catalog_items(rt: ServerRuntime) -> list[dict[str, Any]]:
                 "ref_id": entry["ref_id"],
                 "required": entry["required"],
                 "note": entry["note"],
+                "group_ids": entry["group_ids"],
                 "name": meta.get("name", ""),
                 "description": meta.get("description", ""),
                 "hash": company_catalog.content_hash(files, meta),
@@ -793,20 +825,22 @@ def _catalog_items(rt: ServerRuntime) -> list[dict[str, Any]]:
 async def device_catalog(request: Request) -> Any:
     rt = _rt(request)
     try:
-        authenticate_device(request, rt)
+        auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
-    return {"items": _catalog_items(rt)}
+    items = _catalog_items(rt, auth.device.user_id)
+    return {"items": [{k: v for k, v in i.items() if k != "group_ids"} for i in items]}
 
 
 @router.get("/device/catalog/{kind}/{ref_id}", summary="Files of one published catalog item")
 async def device_catalog_bundle(kind: str, ref_id: str, request: Request) -> Any:
     rt = _rt(request)
     try:
-        authenticate_device(request, rt)
+        auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
-    if not any(e["kind"] == kind and e["ref_id"] == ref_id for e in rt.store.catalog()):
+    entries = _catalog_entries(rt, auth.device.user_id)
+    if not any(e["kind"] == kind and e["ref_id"] == ref_id for e in entries):
         return JSONResponse(status_code=404, content={"message": "not in the company catalog"})
     try:
         meta, files = company_catalog.read_item(rt.server, kind, ref_id)
@@ -823,6 +857,7 @@ async def admin_catalog(request: Request, _: Any = Depends(require_admin())) -> 
     services = rt.server.services
     return {
         "items": _catalog_items(rt),
+        "groups": [{"id": d.group_id, "name": d.name} for d in rt.departments.all()],
         "available": {
             "skill_package": [
                 {"ref_id": r.id, "name": r.name, "description": r.description}
@@ -839,6 +874,9 @@ async def admin_catalog(request: Request, _: Any = Depends(require_admin())) -> 
 class CatalogEntry(BaseModel):
     required: bool = Field(default=False, description="Installed on every work instance.")
     note: str = Field(default="", max_length=500)
+    group_ids: list[str] = Field(
+        default_factory=list, max_length=200, description="User groups it is for; empty: everyone."
+    )
 
 
 @admin.put(
@@ -860,7 +898,7 @@ async def admin_put_catalog(
         raise HTTPException(
             404, "no such skill package or published expert on this server"
         ) from None
-    rt.store.put_catalog(kind, ref_id, body.required, body.note, int(user.id))
+    rt.store.put_catalog(kind, ref_id, body.required, body.note, int(user.id), body.group_ids)
     return {"items": _catalog_items(rt)}
 
 

@@ -17,6 +17,7 @@ import httpx
 from .. import __version__
 from .. import catalog as company_catalog
 from ..settings import load_settings, mode_label
+from .company_rules import CompanyRules
 from .projects import load_projects
 from .records import RecordQueue, TurnReader, prepare
 from .state import ClientState, load_state, public_view, save_state
@@ -67,6 +68,7 @@ class ClientRuntime:
         self._catalog_lock = asyncio.Lock()
         self._queue: RecordQueue | None = None
         self._reader: TurnReader | None = None
+        self.rules = CompanyRules(self)
 
     # ── lifecycle ─────────────────────────────────────────────────────────
 
@@ -81,6 +83,7 @@ class ClientRuntime:
 
     async def start(self) -> None:
         install_session_header()
+        self.rules.install()
         await self._repair_projects()
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(20.0, connect=10.0),
@@ -272,8 +275,10 @@ class ClientRuntime:
             save_state(self.state)
             return
         bundle = resp.json()
-        changed = bundle.get("version") != self.state.bundle.get("version") or (
-            bundle.get("gateway") != self.state.bundle.get("gateway")
+        # "revision" also changes with the person's department; servers before
+        # 1.3.0 do not send it.
+        changed = any(
+            bundle.get(k) != self.state.bundle.get(k) for k in ("version", "gateway", "revision")
         )
         self.state.bundle = {k: v for k, v in bundle.items() if k not in ("device", "user")}
         self.state.device = bundle.get("device") or self.state.device
@@ -343,6 +348,8 @@ class ClientRuntime:
                 if other.name != GATEWAY_PROVIDER and other.enabled:
                     repo.update(other.id, enabled=False)
         self._apply_approvals(bundle)
+        rules_changed = self.rules.apply_command_rules()
+        rebuild = self.rules.take_connector_change()
         settings = self.server.services.settings_repo
         cur_provider, cur_model = settings.get_active_model()
         ids = [m.get("id") for m in models]
@@ -359,6 +366,10 @@ class ClientRuntime:
         if runtime is not None:
             await runtime.agent_registry.on_provider_changed(provider_name=GATEWAY_PROVIDER)
             await runtime.agent_registry.on_provider_changed(active_model_changed=True)
+            if rebuild:
+                await runtime.agent_registry.on_provider_changed()
+            elif rules_changed:
+                runtime.agent_registry.reload_octop_harnesss()
         logger.info("mindpool: applied policy v%s (%d models)", bundle.get("version"), len(ids))
 
     def _apply_approvals(self, bundle: dict[str, Any]) -> None:

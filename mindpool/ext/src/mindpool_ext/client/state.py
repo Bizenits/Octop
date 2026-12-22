@@ -134,6 +134,9 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
             "lock_model_settings": bundle.get("lock_model_settings", True),
             "upload_records": bundle.get("upload_records", True),
             "own_keys": bool(bundle.get("own_keys")),
+            "department": bundle.get("department", ""),
+            "connectors": bundle.get("connectors"),
+            "command_guard": bundle.get("command_guard", "warn"),
         }
         if bundle
         else None,

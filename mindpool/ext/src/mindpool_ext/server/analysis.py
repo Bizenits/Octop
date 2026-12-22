@@ -27,7 +27,8 @@ from pydantic import BaseModel, Field
 
 from octop.infra.utils.ulid import new_ulid
 
-from .store import now
+from .store import _MODE_OF, now
+from .upstream import chat_endpoint
 
 logger = logging.getLogger(__name__)
 
@@ -380,7 +381,7 @@ class AnalysisStore:
         with self._db.connect() as conn:
             return [dict(r) for r in conn.execute(sql + " ORDER BY ts", tuple(params)).fetchall()]
 
-    def records_for(self, user_id: int | None, since: int) -> list[dict[str, Any]]:
+    def records_for(self, user_id: int | None, since: int, mode: str = "") -> list[dict[str, Any]]:
         sql = (
             "SELECT id, ts, user_id, project_alias, project_name, outcome, tokens, "
             "file_count, tool_count, body FROM mindpool_records WHERE ts >= ?"
@@ -389,6 +390,9 @@ class AnalysisStore:
         if user_id is not None:
             sql += " AND user_id = ?"
             params.append(user_id)
+        if mode:
+            sql += f" AND {_MODE_OF.format(t='mindpool_records')} = ?"
+            params.append(mode)
         with self._db.connect() as conn:
             return [dict(r) for r in conn.execute(sql + " ORDER BY ts", tuple(params)).fetchall()]
 
@@ -406,31 +410,24 @@ class AnalysisStore:
 
 
 async def call_model(
-    http: httpx.AsyncClient, provider: Any, model: str, user_text: str
+    http: httpx.AsyncClient, provider: Any, model: str, user_text: str, system: str = SYSTEM_PROMPT
 ) -> tuple[str, int]:
     """One chat completion at a server provider; returns (text, tokens)."""
-    from octop.infra.agents.providers.probe import provider_headers
-
-    base = (provider.base_url or "https://api.openai.com/v1").rstrip("/")
-    headers = {
-        **provider_headers(provider),
-        "Authorization": f"Bearer {provider.api_key}",
-        "Content-Type": "application/json",
-    }
+    url, headers = chat_endpoint(provider, model)
     body: dict[str, Any] = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": user_text},
         ],
         "temperature": 0.2,
         "response_format": {"type": "json_object"},
     }
-    resp = await http.post(f"{base}/chat/completions", json=body, headers=headers)
+    resp = await http.post(url, json=body, headers=headers)
     if resp.status_code == 400:
         # Some providers do not take response_format; the prompt asks for JSON anyway.
         body.pop("response_format")
-        resp = await http.post(f"{base}/chat/completions", json=body, headers=headers)
+        resp = await http.post(url, json=body, headers=headers)
     if resp.status_code >= 400:
         raise RuntimeError(f"model returned HTTP {resp.status_code}: {resp.text[:200]}")
     data = resp.json()

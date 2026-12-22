@@ -87,11 +87,14 @@ class MindpoolExtension:
         self._ensure_runtime(server)
         role = self.settings.role
         if role == "server":
-            from .server import gateway, releases, routes
+            from .server import department_routes, gateway, privacy_routes, releases, routes
 
             app.state.mindpool_server = self._server_rt
             app.include_router(routes.router)
             app.include_router(routes.admin)
+            app.include_router(department_routes.admin)
+            app.include_router(department_routes.team)
+            app.include_router(privacy_routes.admin)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)

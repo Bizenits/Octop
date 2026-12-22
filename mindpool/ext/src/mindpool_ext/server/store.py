@@ -65,7 +65,8 @@ SCHEMA = (
         latency_ms     BIGINT NOT NULL DEFAULT 0,
         status         TEXT NOT NULL DEFAULT 'ok',
         session_id     TEXT NOT NULL DEFAULT '',
-        project_alias  TEXT NOT NULL DEFAULT ''
+        project_alias  TEXT NOT NULL DEFAULT '',
+        department_id  TEXT NOT NULL DEFAULT ''
     )""",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_gw_user_ts ON mindpool_gateway_usage(user_id, ts)",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_gw_ts ON mindpool_gateway_usage(ts)",
@@ -133,6 +134,7 @@ SCHEMA = (
         note       TEXT NOT NULL DEFAULT '',
         updated_at BIGINT NOT NULL,
         updated_by BIGINT NOT NULL,
+        group_ids  TEXT NOT NULL DEFAULT '[]',
         PRIMARY KEY (kind, ref_id)
     )""",
     # Each time an employee confirms the work-record notice on a device.
@@ -155,6 +157,12 @@ MIGRATIONS = (
     "ALTER TABLE mindpool_enrollments ADD COLUMN redirect_uri TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE mindpool_enrollments ADD COLUMN confirm_hash TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE mindpool_devices ADD COLUMN mode TEXT NOT NULL DEFAULT 'work'",
+    # The department a call counted against when it was made.
+    "ALTER TABLE mindpool_gateway_usage ADD COLUMN department_id TEXT NOT NULL DEFAULT ''",
+    "CREATE INDEX IF NOT EXISTS idx_mindpool_gw_dept_ts "
+    "ON mindpool_gateway_usage(department_id, ts)",
+    # User groups a catalog item is for; empty: everyone.
+    "ALTER TABLE mindpool_catalog ADD COLUMN group_ids TEXT NOT NULL DEFAULT '[]'",
 )
 
 DEVICE_MODES = ("work", "personal")
@@ -547,12 +555,14 @@ class MindpoolStore:
         status: str,
         session_id: str = "",
         project_alias: str = "",
+        department_id: str = "",
     ) -> None:
         with self._db.transaction() as conn:
             conn.execute(
                 "INSERT INTO mindpool_gateway_usage(id, ts, user_id, device_id, model, provider, "
                 "upstream_model, input_tokens, output_tokens, total_tokens, latency_ms, status, "
-                "session_id, project_alias) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "session_id, project_alias, department_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     new_ulid(),
                     now(),
@@ -568,8 +578,19 @@ class MindpoolStore:
                     status,
                     session_id,
                     project_alias,
+                    department_id,
                 ),
             )
+
+    def department_tokens_since(self, department_id: str, since_ts: int) -> int:
+        """Gateway tokens counted against a department, both modes together."""
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT COALESCE(SUM(total_tokens), 0) AS n FROM mindpool_gateway_usage "
+                "WHERE department_id = ? AND ts >= ?",
+                (department_id, since_ts),
+            ).fetchone()
+        return int(_row(r)["n"])
 
     def tokens_since(self, user_id: int, since_ts: int, mode: str | None = None) -> int:
         """Gateway tokens a user spent since ``since_ts``; ``mode`` counts one mode only."""
@@ -726,6 +747,8 @@ class MindpoolStore:
         self,
         *,
         user_id: int | None = None,
+        user_ids: set[int] | None = None,
+        mode: str = "",
         project: str = "",
         q: str = "",
         since: int = 0,
@@ -742,6 +765,14 @@ class MindpoolStore:
         if user_id is not None:
             sql += " AND user_id = ?"
             params.append(user_id)
+        if user_ids is not None:
+            if not user_ids:
+                return []
+            sql += f" AND user_id IN ({', '.join('?' * len(user_ids))})"
+            params += sorted(user_ids)
+        if mode:
+            sql += f" AND {_MODE_OF.format(t='mindpool_records')} = ?"
+            params.append(mode)
         if project:
             sql += " AND (project_alias = ? OR project_name = ?)"
             params += [project, project]
@@ -758,14 +789,22 @@ class MindpoolStore:
     def get_record(self, rid: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             r = conn.execute(
-                "SELECT id, ts, user_id, device_id, body FROM mindpool_records WHERE id = ?",
+                "SELECT id, ts, user_id, device_id, body, "
+                f"{_MODE_OF.format(t='mindpool_records')} AS mode "
+                "FROM mindpool_records WHERE id = ?",
                 (rid,),
             ).fetchone()
         if r is None:
             return None
         d = _row(r)
         body = json.loads(d.pop("body") or "{}")
-        return {**body, "id": d["id"], "user_id": int(d["user_id"]), "device_id": d["device_id"]}
+        return {
+            **body,
+            "id": d["id"],
+            "user_id": int(d["user_id"]),
+            "device_id": d["device_id"],
+            "mode": d["mode"],
+        }
 
     def log_record_view(
         self, *, viewer_id: int, owner_id: int, record_id: str, action: str
@@ -818,17 +857,34 @@ class MindpoolStore:
             rows = [_row(r) for r in conn.execute("SELECT * FROM mindpool_catalog").fetchall()]
         for r in rows:
             r["required"] = bool(r["required"])
+            r["group_ids"] = json.loads(r.get("group_ids") or "[]")
         return rows
 
-    def put_catalog(self, kind: str, ref_id: str, required: bool, note: str, user_id: int) -> None:
+    def put_catalog(
+        self,
+        kind: str,
+        ref_id: str,
+        required: bool,
+        note: str,
+        user_id: int,
+        group_ids: list[str] | None = None,
+    ) -> None:
         with self._db.transaction() as conn:
             conn.execute(
                 "DELETE FROM mindpool_catalog WHERE kind = ? AND ref_id = ?", (kind, ref_id)
             )
             conn.execute(
-                "INSERT INTO mindpool_catalog(kind, ref_id, required, note, updated_at, updated_by) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (kind, ref_id, int(required), note, now(), user_id),
+                "INSERT INTO mindpool_catalog(kind, ref_id, required, note, updated_at, updated_by, "
+                "group_ids) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    kind,
+                    ref_id,
+                    int(required),
+                    note,
+                    now(),
+                    user_id,
+                    json.dumps(group_ids or []),
+                ),
             )
 
     def delete_catalog(self, kind: str, ref_id: str) -> None:

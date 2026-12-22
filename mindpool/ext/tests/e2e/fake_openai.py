@@ -101,11 +101,39 @@ async def seen() -> list[dict[str, object]]:
     return SEEN
 
 
+ROBOT: list[str] = []
+
+
+@app.post("/robot")
+async def robot(request: Request) -> dict[str, object]:
+    """A group-chat robot webhook."""
+    body = await request.json()
+    ROBOT.append(str(body.get("text") or body.get("content") or {}))
+    return {"errcode": 0, "errmsg": "ok"}
+
+
+@app.get("/robot")
+async def robot_seen() -> list[str]:
+    return ROBOT
+
+
+@app.post("/openai/deployments/{deployment}/chat/completions")
+async def azure_chat(deployment: str, request: Request):  # type: ignore[no-untyped-def]
+    """Azure's address: key in ``api-key``, api-version in the query."""
+    if request.headers.get("api-key") != "az-secret" or not request.query_params.get("api-version"):
+        return JSONResponse(status_code=401, content={"error": {"message": "bad azure call"}})
+    return await _chat(request)
+
+
 @app.post("/v1/chat/completions")
 async def chat(request: Request):  # type: ignore[no-untyped-def]
     auth = request.headers.get("authorization", "")
     if auth not in ("Bearer sk-upstream-secret", "Bearer sk-my-own"):
         return JSONResponse(status_code=401, content={"error": {"message": "bad key"}})
+    return await _chat(request)
+
+
+async def _chat(request: Request):  # type: ignore[no-untyped-def]
     body = await request.json()
     tools = [
         t.get("function", {}).get("name") for t in body.get("tools") or [] if isinstance(t, dict)

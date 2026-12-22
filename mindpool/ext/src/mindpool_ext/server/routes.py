@@ -15,6 +15,7 @@ from octop.infra.errors import ErrorCode, OctopError
 
 from .. import __version__
 from ..records_shape import Redactor, shape_record
+from .analysis import AnalysisSettings, profile
 from .auth import DeviceAuthError, authenticate_device
 from .policy import WorkPolicy, build_bundle, resolve_routes, server_chat_models
 from .runtime import ServerRuntime
@@ -501,3 +502,197 @@ async def admin_consents(
     for r in rows:
         r["user_label"] = rt.user_label(int(r["user_id"]))
     return rows
+
+
+# ── Knowledge and capability (analysis.py) ───────────────────────────────────
+
+
+def _since(days: int) -> int:
+    return now() - max(1, min(days, 366)) * 86400
+
+
+@admin.get("/analysis", summary="Analysis settings, models to pick from, recent runs")
+async def admin_analysis(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+    rt = _rt(request)
+    an = rt.analyzer
+    return {
+        "settings": an.settings().model_dump(),
+        "models": [
+            {"provider": m["provider_name"], "model": m["model"], "name": m.get("name")}
+            for m in server_chat_models(rt.provider_rows())
+        ],
+        "running": an.running,
+        "pending": len(an.store.pending_records(5000)),
+        "runs": an.store.runs(),
+    }
+
+
+@admin.put("/analysis", summary="Change analysis settings")
+async def admin_put_analysis(
+    body: AnalysisSettings, request: Request, user: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    if body.enabled and not body.model:
+        raise HTTPException(422, "pick a model before turning analysis on")
+    rt.analyzer.save_settings(body, int(user.id))
+    return body.model_dump()
+
+
+@admin.post("/analysis/run", summary="Analyse new work records now")
+async def admin_run_analysis(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+    started = _rt(request).analyzer.kick("manual")
+    return {"started": started}
+
+
+class KnowledgePatch(BaseModel):
+    title: str | None = Field(default=None, max_length=80)
+    content: str | None = Field(default=None, max_length=8000)
+    tags: list[str] | None = Field(default=None, max_length=5)
+    kind: str | None = Field(default=None, pattern="^(knowledge|practice|prompt|template)$")
+    status: str | None = Field(default=None, pattern="^(pending|approved|rejected)$")
+
+
+@admin.get("/knowledge", summary="Knowledge items found in work records")
+async def admin_knowledge(
+    request: Request, status: str = "", _: Any = Depends(require_admin())
+) -> list[dict[str, Any]]:
+    rt = _rt(request)
+    rows = rt.analyzer.store.knowledge(status=status)
+    labels: dict[int, str] = {}
+    for r in rows:
+        uid = int(r["user_id"])
+        if uid not in labels:
+            labels[uid] = rt.user_label(uid)
+        r["user_label"] = labels[uid]
+    return rows
+
+
+@admin.patch("/knowledge/{kid}", summary="Edit, approve or reject a knowledge item")
+async def admin_patch_knowledge(
+    kid: str, body: KnowledgePatch, request: Request, user: Any = Depends(require_admin())
+) -> dict[str, bool]:
+    fields = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not fields:
+        return {"updated": False}
+    return {"updated": _rt(request).analyzer.store.update_knowledge(kid, int(user.id), **fields)}
+
+
+@admin.get("/knowledge/export", summary="Approved knowledge as Markdown")
+async def admin_export_knowledge(request: Request, _: Any = Depends(require_admin())) -> Any:
+    from fastapi.responses import PlainTextResponse
+
+    names = {"knowledge": "知识", "practice": "做法", "prompt": "提问方式", "template": "模板"}
+    parts = ["# 公司知识沉淀\n"]
+    for r in _rt(request).analyzer.store.knowledge(status="approved", limit=5000):
+        tags = " ".join(f"`{t}`" for t in r["tags"])
+        parts.append(
+            f"## {r['title']}\n\n类型：{names.get(r['kind'], r['kind'])}  {tags}\n\n{r['content']}\n"
+        )
+    return PlainTextResponse(
+        "\n".join(parts),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="mindpool-knowledge.md"'},
+    )
+
+
+def _profile_for(rt: ServerRuntime, user_id: int, days: int) -> dict[str, Any]:
+    since = _since(days)
+    store = rt.analyzer.store
+    p = profile(
+        store.records_for(user_id, since),
+        store.assessments_for(user_id, since),
+        store.approved_counts(since).get(user_id, 0),
+    )
+    p.update({"user_id": user_id, "user_label": rt.user_label(user_id), "days": days})
+    return p
+
+
+@router.get("/me/profile", summary="My work profile")
+async def my_profile(
+    request: Request, days: int = 30, user: Any = Depends(current_user)
+) -> dict[str, Any]:
+    return _profile_for(_rt(request), int(user.id), days)
+
+
+@admin.get("/profiles", summary="Everyone's work at a glance")
+async def admin_profiles(
+    request: Request, days: int = 30, viewer: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    since = _since(days)
+    store = rt.analyzer.store
+    records = store.records_for(None, since)
+    scores = store.assessments_for(None, since)
+    approved = store.approved_counts(since)
+    by_user: dict[int, dict[str, Any]] = {}
+    daily: dict[str, dict[str, int]] = {}
+    for r in records:
+        uid = int(r["user_id"])
+        row = by_user.setdefault(
+            uid,
+            {
+                "user_id": uid,
+                "records": 0,
+                "tokens": 0,
+                "files": 0,
+                "reverted": 0,
+                "days": set(),
+                "projects": set(),
+            },
+        )
+        day = time.strftime("%Y-%m-%d", time.gmtime(int(r["ts"])))
+        row["records"] += 1
+        row["tokens"] += int(r["tokens"] or 0)
+        row["files"] += int(r["file_count"] or 0)
+        row["reverted"] += 1 if r["outcome"] == "reverted" else 0
+        row["days"].add(day)
+        row["projects"].add(r["project_name"] or r["project_alias"] or "")
+        d = daily.setdefault(day, {"records": 0, "tokens": 0, "people": 0})
+        d["records"] += 1
+        d["tokens"] += int(r["tokens"] or 0)
+    people_by_day: dict[str, set[int]] = {}
+    for r in records:
+        people_by_day.setdefault(time.strftime("%Y-%m-%d", time.gmtime(int(r["ts"]))), set()).add(
+            int(r["user_id"])
+        )
+    for day, ppl in people_by_day.items():
+        daily[day]["people"] = len(ppl)
+    score_by_user: dict[int, list[int]] = {}
+    for a in scores:
+        score_by_user.setdefault(int(a["user_id"]), []).append(int(a["score"]))
+    rows = []
+    for uid, row in by_user.items():
+        sc = score_by_user.get(uid, [])
+        rows.append(
+            {
+                "user_id": uid,
+                "user_label": rt.user_label(uid),
+                "records": row["records"],
+                "active_days": len(row["days"]),
+                "projects": len([p for p in row["projects"] if p]),
+                "tokens": row["tokens"],
+                "files": row["files"],
+                "reverted": row["reverted"],
+                "scored": len(sc),
+                "avg_score": round(sum(sc) / len(sc), 2) if sc else None,
+                "knowledge_approved": approved.get(uid, 0),
+            }
+        )
+    rows.sort(key=lambda r: r["records"], reverse=True)
+    rt.store.log_record_view(viewer_id=int(viewer.id), owner_id=0, record_id="", action="profiles")
+    return {
+        "days": days,
+        "people": rows,
+        "daily": [{"day": k, **v} for k, v in sorted(daily.items())],
+    }
+
+
+@admin.get("/profiles/{user_id}", summary="One person's work profile (the view is logged)")
+async def admin_profile(
+    user_id: int, request: Request, days: int = 30, viewer: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    rt.store.log_record_view(
+        viewer_id=int(viewer.id), owner_id=user_id, record_id="", action="profile"
+    )
+    return _profile_for(rt, user_id, days)

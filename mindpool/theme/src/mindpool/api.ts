@@ -1,5 +1,5 @@
 /** Typed wrappers for the Mindpool extension's HTTP API. */
-import { request, requestUpload } from "@/api/request";
+import { request, requestBlob, requestUpload } from "@/api/request";
 
 const json = (body: unknown): RequestInit => ({
   method: "POST",
@@ -338,7 +338,107 @@ export interface ReleaseList {
   min_version: string;
 }
 
+export interface AnalysisSettings {
+  enabled: boolean;
+  provider: string;
+  model: string;
+  interval_hours: number;
+  max_records_per_run: number;
+}
+
+export interface AnalysisRun {
+  id: string;
+  started_at: number;
+  finished_at: number;
+  source: string;
+  records: number;
+  items: number;
+  tokens: number;
+  status: "running" | "ok" | "error";
+  error: string;
+}
+
+export interface AnalysisView {
+  settings: AnalysisSettings;
+  models: { provider: string; model: string; name?: string | null }[];
+  running: boolean;
+  pending: number;
+  runs: AnalysisRun[];
+}
+
+export type KnowledgeKind = "knowledge" | "practice" | "prompt" | "template";
+export type KnowledgeStatus = "pending" | "approved" | "rejected";
+
+export interface KnowledgeItem {
+  id: string;
+  kind: KnowledgeKind;
+  title: string;
+  content: string;
+  tags: string[];
+  sources: string[];
+  user_id: number;
+  user_label: string;
+  project: string;
+  status: KnowledgeStatus;
+  created_at: number;
+}
+
+export interface WorkProfile {
+  user_id: number;
+  user_label: string;
+  days: number;
+  records: number;
+  active_days: number;
+  tokens: number;
+  reverted: number;
+  files: Partial<Record<FileOp, number>>;
+  file_kinds: Record<string, number>;
+  tools: Record<string, number>;
+  projects: Record<string, number>;
+  task_types: Record<string, number>;
+  scored: number;
+  avg_score: number | null;
+  weekly_scores: { week: string; avg: number; count: number }[];
+  recent: { record_id: string; ts: number; task_type: string; score: number; reason: string }[];
+  knowledge_approved: number;
+}
+
+export interface PeopleRow {
+  user_id: number;
+  user_label: string;
+  records: number;
+  active_days: number;
+  projects: number;
+  tokens: number;
+  files: number;
+  reverted: number;
+  scored: number;
+  avg_score: number | null;
+  knowledge_approved: number;
+}
+
+export interface PeopleOverview {
+  days: number;
+  people: PeopleRow[];
+  daily: { day: string; records: number; tokens: number; people: number }[];
+}
+
 export const serverApi = {
+  analysis: () => request<AnalysisView>("/mindpool/admin/analysis"),
+  saveAnalysis: (s: AnalysisSettings) =>
+    request<AnalysisSettings>("/mindpool/admin/analysis", { ...json(s), method: "PUT" }),
+  runAnalysis: () => request<{ started: boolean }>("/mindpool/admin/analysis/run", { method: "POST" }),
+  knowledge: (status: KnowledgeStatus | "" = "") =>
+    request<KnowledgeItem[]>(`/mindpool/admin/knowledge${status ? `?status=${status}` : ""}`),
+  patchKnowledge: (
+    id: string,
+    patch: Partial<Pick<KnowledgeItem, "title" | "content" | "tags" | "kind" | "status">>,
+  ) => request<{ updated: boolean }>(`/mindpool/admin/knowledge/${enc(id)}`, { ...json(patch), method: "PATCH" }),
+  exportKnowledge: () => requestBlob("/mindpool/admin/knowledge/export"),
+  myProfile: (days: number) => request<WorkProfile>(`/mindpool/me/profile?days=${days}`),
+  profiles: (days: number) => request<PeopleOverview>(`/mindpool/admin/profiles?days=${days}`),
+  profile: (userId: number, days: number) =>
+    request<WorkProfile>(`/mindpool/admin/profiles/${userId}?days=${days}`),
   releases: () => request<ReleaseList>("/mindpool/admin/releases"),
   createRelease: (version: string, notes: string, required: boolean) =>
     request<Release>("/mindpool/admin/releases", json({ version, notes, required })),

@@ -70,6 +70,7 @@ describe("mindpool items by role", () => {
     expect(mindpoolNavItems("server", null).map((i) => i.key)).toEqual([
       "mindpool-home",
       "mindpool-records",
+      "mindpool-profile",
     ]);
     const admin = { role: "admin" } as never;
     expect(mindpoolNavItems("server", admin).map((i) => i.key)).toContain("mindpool-admin");

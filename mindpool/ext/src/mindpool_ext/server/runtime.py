@@ -19,6 +19,9 @@ class ServerRuntime:
         from .releases import ReleaseStore
 
         self.releases = ReleaseStore(server.services.db)
+        from .analysis import Analyzer
+
+        self.analyzer = Analyzer(self)
         self._http: httpx.AsyncClient | None = None
         self._purged_at = 0.0
 
@@ -30,9 +33,11 @@ class ServerRuntime:
     async def start(self) -> None:
         self.store.ensure_schema()
         self.releases.ensure_schema()
+        self.analyzer.start()
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
 
     async def stop(self) -> None:
+        await self.analyzer.stop()
         if self._http is not None:
             await self._http.aclose()
             self._http = None

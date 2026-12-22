@@ -18,6 +18,7 @@ import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import RecordsView from "../WorkRecords/RecordsView";
 import ReleasesTab from "../Releases/ReleasesTab";
+import InsightsTab from "../Insights/InsightsTab";
 import {
   serverApi,
   type ConsentRow,
@@ -321,6 +322,7 @@ export default function AdminPage() {
             label: t("mindpool.admin.tabs.records"),
             children: <RecordsView admin users={people} />,
           },
+          { key: "insights", label: t("mindpool.admin.tabs.insights"), children: <InsightsTab /> },
           { key: "audit", label: t("mindpool.admin.tabs.audit"), children: auditTab },
           { key: "releases", label: t("mindpool.admin.tabs.releases"), children: <ReleasesTab /> },
         ]}

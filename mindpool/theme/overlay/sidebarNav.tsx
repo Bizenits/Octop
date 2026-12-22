@@ -160,7 +160,7 @@ export const withWorkbenchItem = (sections: NavSection[]) =>
 
 export function buildNavSections(
   user: OctopUser | null,
-  opts?: { mobileEnabled?: boolean },
+  opts?: Parameters<typeof upstreamBuildNavSections>[1],
 ): NavSection[] {
   return withMindpoolItems(
     upstreamBuildNavSections(user, opts),

@@ -155,6 +155,38 @@ def project_alias(path: str) -> str:
     return "P-" + hashlib.sha256(path.encode("utf-8")).hexdigest()[:8]
 
 
+def is_project_expert(agent_id: str) -> bool:
+    return any(p.agent_id == agent_id for p in load_projects())
+
+
+def install_project_limits() -> None:
+    """Keep computer use out of folder projects.
+
+    It clicks and types anywhere on the computer, so a project's AI would no
+    longer be limited to its folder. The page's switch is refused in routes.py;
+    this also covers picking the connector in a chat.
+    """
+    from octop.infra.agents.manager import AgentManager
+    from octop.infra.control.computer_use import COMPUTER_USE_CONNECTOR_KIND
+
+    original = AgentManager._prepare_stream_request
+    if getattr(original, "_mindpool", False):
+        return
+
+    def _prepare_stream_request(
+        self: Any, agent_id: str, request: dict[str, Any]
+    ) -> dict[str, Any]:
+        names = request.get("mcp_servers")
+        if names and is_project_expert(agent_id):
+            kept = [n for n in names if not str(n).startswith(COMPUTER_USE_CONNECTOR_KIND)]
+            request = {**request, "mcp_servers": kept}
+        prepared: dict[str, Any] = original(self, agent_id, request)
+        return prepared
+
+    _prepare_stream_request._mindpool = True  # type: ignore[attr-defined]
+    setattr(AgentManager, "_prepare_stream_request", _prepare_stream_request)  # noqa: B010
+
+
 def _is_within(child: Path, parent: Path) -> bool:
     try:
         child.relative_to(parent)

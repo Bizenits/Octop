@@ -189,6 +189,7 @@ jobs:
             shopt -s dotglob
             cp -a "desktop/portable/release/Octop-${plat}"/. desktop/src/resources/portable/
             shopt -u dotglob
+            test -x desktop/src/resources/portable/tools/bin/open-computer-use
           fi
           if [[ "$plat" == windows-* ]]; then py=python; else py=python3; fi
           "$py" - "$zip" "$OCTOP_VERSION" <<'PY'

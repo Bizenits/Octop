@@ -5,6 +5,6 @@
   "entry": "dist",
   "author": "Mindpool",
   "description": "在 Octop 控制台上加一个任务工作台首页：交任务、看进度、拿交付物。其余页面与默认控制台一致。",
-  "min_octop_version": "1.0.3b12",
+  "min_octop_version": "1.0.3b14",
   "preview": "preview.svg"
 }

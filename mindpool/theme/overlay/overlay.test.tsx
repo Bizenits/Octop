@@ -7,6 +7,7 @@ import {
   pathToKey,
 } from "../../../dashboard/src/routes/index.tsx";
 import { buildNavSections } from "../../../dashboard/src/layouts/sidebarNav.tsx";
+import { useGitHubStarInvite } from "../../../dashboard/src/hooks/useGitHubStarInvite.tsx";
 import {
   editorFromCatalog,
   sectionsFromLayout,
@@ -29,7 +30,19 @@ describe("routes overlay", () => {
   });
 });
 
+describe("upstream invitation", () => {
+  it("never asks for a GitHub star", () => {
+    // Outside React the upstream hook would throw.
+    expect(useGitHubStarInvite("/chat", 1, true)).toBeUndefined();
+  });
+});
+
 describe("sidebar overlay", () => {
+  it("keeps plugin pages in their own group", () => {
+    const app = { key: "app:demo:main", plugin_id: "demo", app_id: "main", name: "Demo" };
+    const sections = buildNavSections(user, { pluginApps: [app as never] });
+    expect(sections.find((s) => s.id === "apps")?.items[0].label).toBe("Demo");
+  });
   it("puts the workbench first", () => {
     const sections = buildNavSections(user);
     expect(sections[0].items[0].key).toBe("mindpool-home");

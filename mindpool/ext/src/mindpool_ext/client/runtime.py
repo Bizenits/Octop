@@ -19,7 +19,7 @@ from .. import catalog as company_catalog
 from ..settings import load_settings, mode_label
 from .company_rules import CompanyRules
 from .company_tools import CompanyTools
-from .projects import load_projects
+from .projects import install_project_limits, load_projects
 from .records import RecordQueue, TurnReader, prepare
 from .state import ClientState, load_state, public_view, save_state
 
@@ -87,6 +87,7 @@ class ClientRuntime:
         install_session_header()
         self.rules.install()
         self.tools.install()
+        install_project_limits()
         await self._repair_projects()
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(20.0, connect=10.0),

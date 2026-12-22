@@ -5,8 +5,9 @@
 #   docker build -f mindpool/deploy/Dockerfile -t mindpool-server .
 #
 # BASE can be the published upstream image or one built from this repo with
-# deploy/docker/Dockerfile (tag octop:latest).
-ARG BASE=ghcr.io/tencentcloud/octop:latest
+# deploy/docker/Dockerfile (tag octop:latest). It names the upstream version this
+# branch is based on; change it together with the next upstream merge.
+ARG BASE=ghcr.io/tencentcloud/octop:1.0.3b14
 FROM ${BASE}
 
 COPY mindpool/ext /opt/mindpool/ext

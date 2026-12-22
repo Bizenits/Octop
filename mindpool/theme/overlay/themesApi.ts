@@ -1,7 +1,7 @@
 /**
  * Overlay of dashboard/src/api/modules/themes.ts.
  *
- * Upstream 1.0.3b12 posts the theme ZIP through `request()`, which forces
+ * Upstream (still in 1.0.3b14) posts the theme ZIP through `request()`, which forces
  * `Content-Type: application/json`, so the server cannot find the `file`
  * field and answers 422. Send it as multipart instead.
  */

@@ -41,6 +41,10 @@ export const OVERLAYS: Record<string, string> = {
     THEME_DIR,
     "overlay/Login.tsx",
   ),
+  [path.join(DASHBOARD_SRC, "hooks/useGitHubStarInvite")]: path.join(
+    THEME_DIR,
+    "overlay/useGitHubStarInvite.ts",
+  ),
   [path.join(DASHBOARD_SRC, "sw-register")]: path.join(
     THEME_DIR,
     "overlay/sw-register.ts",

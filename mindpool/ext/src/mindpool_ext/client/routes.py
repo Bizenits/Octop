@@ -25,6 +25,7 @@ from .projects import (
     PROJECT_TOOLS_DISABLED,
     Project,
     ProjectError,
+    is_project_expert,
     load_projects,
     mark_onboarded,
     open_native,
@@ -230,6 +231,14 @@ def install_lock_middleware(app: Any, rt: ClientRuntime) -> None:
                     },
                 )
             write = request.method not in ("GET", "HEAD", "OPTIONS")
+            if write and path.endswith("/computer-use") and is_project_expert(path.split("/")[3]):
+                return JSONResponse(
+                    status_code=403,
+                    content={
+                        "code": "MINDPOOL_MANAGED",
+                        "message": "文件夹项目的 AI 只在文件夹里读写，不能打开电脑操控",
+                    },
+                )
             if write and (reason := rt.rules.refuse(path)):
                 return JSONResponse(
                     status_code=403, content={"code": "MINDPOOL_MANAGED", "message": reason}

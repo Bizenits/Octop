@@ -22,6 +22,7 @@ $C 'CALL write_file {"file_path":"/docs/plan.md","content":"第一版计划\n"}'
 $C 'CALL read_file {"file_path":"/link.txt"}' 2>&1 | grep -o 'Error: [^"]*' | head -1 | sed 's/^/5 symlink escape: /'
 $C 'CALL read_file {"file_path":"/../outside.txt"}' 2>&1 | grep -o 'Error: [^"]*' | head -1 | sed 's/^/6 traversal: /'
 $C 'CALL delete {"file_path":"/README.md"}' 2>&1 | grep -o 'hitl_required' | head -1 | sed 's/^/7 delete asks: /'; test -f /tmp/mp/proj/README.md && echo "  README kept"
+curl -s -X PUT "$W/api/agents/$A/computer-use" -H "$H" -H 'content-type: application/json' -d '{"enabled":true}' | j '"  computer use in a project:", d.get("code")'
 test -d /tmp/mp/proj/tmp && echo "8 STRAY NESTED DIR" || echo "8 no stray nested dir"
 curl -s "$W/api/mindpool/projects/$P/turns" -H "$H" | j '"9 turns:", [(t["title"][:12], [f["rel"]+":"+f["op"] for f in t["files"]]) for t in d]'
 curl -s "$W/api/mindpool/projects/$P/results" -H "$H" | j '"10 results:", [(r["path"], r["size"]) for r in d]'

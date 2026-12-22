@@ -4,7 +4,7 @@
 
 ## 1. 基本规则
 
-1. **不改上游代码。** 只改 `mindpool/` 和 `.github/workflows/mindpool-*.yml`。确需改上游，先给上游提问题或合并请求；临时绕开写在扩展里并登记在 README“绕开的上游问题”。
+1. **不改上游代码。** 只改 `mindpool/`、`.github/workflows/mindpool-*.yml` 和 `.github/CODEOWNERS`；升级有安全公告的依赖时可以改 `uv.lock`、`dashboard/package-lock.json`，并在合并请求里说明（合并上游时要重做，见跟进上游文档）。确需改上游，先给上游提问题或合并请求；临时绕开写在扩展里并登记在 README“绕开的上游问题”。
 2. **主线只进经过评审的合并请求。** 任何人（含维护者和 AI 会话）都不直接推 `mindpool/main` 和 `mindpool/release`。目前只有一个开发会话在做，仍是直接推送；第二位开发者加入前，由仓库管理员按第 5 节打开分支保护，从那时起执行。
 3. **公开与私有分开。** 公开仓库不放公司信息、客户信息、密钥、内部地址；产品设计文档只放私有仓库 `Bizenits/mindpool`。
 4. **每个改动都能单独试用和回退。** 一个合并请求只做一件事，带测试和文档。
@@ -81,7 +81,9 @@
 - 数据库：新表进 `SCHEMA`、新列进 `MIGRATIONS`；SQL 兼容 SQLite 和外部数据库；不用方言和保留字。
 - 兼容：配置包新增字段要有默认值，老客户端忽略未知字段不出错；接口只加不删，删除要先标记废弃一个版本。
 - 安全：设备令牌、员工数据的访问是否鉴权；管理员查看员工数据是否留痕；上传前是否脱敏；网关业务拒绝不用 429 和 401/403。
-- 隐私：新增上报内容是否写进员工确认的说明，并提高说明版本。
+- 隐私：新增上报内容是否写进员工确认的说明，并提高说明版本；新增和员工相关的表要加进“删除员工数据”的清单（`server/privacy.py` 的 `DELETED`）。
+- 管理接口：新的管理路由要在 `server/access.py` 的 `ROUTES` 里登记属于哪类职责（系统、审计、业务），非 GET 的路由要在界面 `i18nCompany.ts` 的 `log` 里起中文名，新的设置字段要在 `fields` 里有名称；`test_admin_log.py` 和 `test_compliance.py` 会检查。
+- 多台服务端：后台循环要先拿数据库租约（`rt.cluster.lead(名称, 有效期)`），同一时间只在一台上跑；计数和限频放数据库，不放进程内存。
 - 界面：中英文文案都有；不出现上游产品名（构建时会被替换）。
 - 测试：新功能有单测或端到端检查；修复有回归测试。
 
@@ -95,9 +97,10 @@
 | Python 单测 | `uv run pytest -q mindpool/ext/tests` |
 | 界面 | `bash mindpool/theme/scripts/build.sh`（tsc、vitest、构建、品牌检查） |
 | 桌面端 | `cd mindpool/desktop && node --test --experimental-strip-types main/mode.test.ts main/update.test.ts` |
-| 端到端（涉及后端流程时） | `mindpool/ext/tests/e2e/` 下相关脚本 |
+| 端到端（涉及后端流程时） | `mindpool/ext/tests/e2e/` 下相关脚本（顺序见开发者指南）；涉及存储或后台任务时，再用 `SERVER_DB=postgresql://… SECOND_SERVER=1` 在两台服务端上跑一遍 |
+| 升级（涉及表结构或配置包时） | `mindpool/ext/tests/upgrade/drill.sh <上一个发布的代码目录>` |
 
-除端到端外，都由 `.github/workflows/mindpool-ci.yml` 自动运行：指向 `mindpool/main` 的合并请求，以及推送到 `mindpool/main` 时（公开仓库的标准机器不占免费额度）。端到端仍要在本机跑，结果写进合并请求。待办（仓库管理员）：在分支保护里把 `Python (ruff, mypy, pytest)`、`Interface (tsc, vitest, build, brand)`、`Desktop (unit tests)` 设为必需检查。上游自带的 `ci.yml` 等工作流也会在 fork 上运行，可在仓库设置里只保留 Mindpool 需要的工作流。
+除端到端外，都由 `.github/workflows/mindpool-ci.yml` 自动运行：指向 `mindpool/main` 的合并请求，以及推送到 `mindpool/main` 时（公开仓库的标准机器不占免费额度）。端到端仍要在本机跑，结果写进合并请求。另有 `.github/workflows/mindpool-audit.yml` 每周、以及锁文件变化时做依赖安全审计（Python 和网页依赖），暂时没有修复版本的公告登记在 `mindpool/security/audit-allowlist.txt` 并写明原因。待办（仓库管理员）：在分支保护里把 `Python (ruff, mypy, pytest)`、`Interface (tsc, vitest, build, brand)`、`Desktop (unit tests)` 设为必需检查。上游自带的 `ci.yml` 等工作流也会在 fork 上运行，可在仓库设置里只保留 Mindpool 需要的工作流。
 
 ## 9. 版本与发布
 
@@ -113,8 +116,10 @@
 - 设计文档在私有库修改，不合并回公开分支。私有库的二开代码副本由维护者在每次合并后同步：
 
   ```bash
-  git switch private-main
-  git merge -X theirs --no-edit mindpool/main
+  # 私有库检出在单独的工作目录（git worktree add ../privdocs private-main）
+  cd ../privdocs
+  git fetch private && git merge private/main          # 先拿到别人改的设计文档
+  git merge -X theirs --no-edit mindpool/main          # 再带上最新代码
   git push private private-main:main
   ```
 
@@ -122,7 +127,7 @@
 
 - 不提交密钥、令牌、证书、内部地址、员工或客户数据；测试只用 `mindpool/ext/tests/e2e/` 里的模拟服务和假账号。
 - 发现安全问题不要开公开 Issue，私下告知维护者；修复走私有分支，发布后再公开说明。
-- 依赖：扩展只依赖上游已有的包；新增依赖要在合并请求里说明理由。
+- 依赖：扩展只依赖上游已有的包（对象存储的签名等都用标准库自己实现）；新增依赖要在合并请求里说明理由，并通过依赖安全审计。
 
 ## 12. AI 编码会话的额外约定
 

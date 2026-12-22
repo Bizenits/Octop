@@ -2,6 +2,8 @@
 
 基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b14 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。正式文档见 [manual/](manual/README.md)（产品概述、安装部署、管理员手册、员工手册、接口参考、安全与隐私、运维、常见问题、开发者指南），版本说明见 [CHANGELOG.md](CHANGELOG.md)，参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)，分批计划见 [ROADMAP.md](ROADMAP.md)。下面按批次记录每批做了什么、怎么验证、默认决定和限制。
 
+**现状（2026-12-23）：** 最新版本 1.12.0，规划的 18 批功能都已完成。安装包目前只有 Windows 和 Linux：GitHub 的 Mac 构建机一直排不上，要公司提供 Apple 芯片的构建机；安装包都没有代码签名。还没在真实环境验证的：Windows / macOS 真机安装和升级、真实的单点登录和通讯录租户、飞书妙记、群机器人、500 人在线压测。下面各批的“限制”写的是当时的情况，后面的批次解决了的会在对应批次说明。
+
 ## 第十八批：试点准备
 
 公司沉淀可以按意思检索；旧版本数据升级演练（SQLite 和 PostgreSQL）。
@@ -259,7 +261,7 @@ MINDPOOL_THEME_DIR=$PWD/../../mindpool/theme/build/mindpool-workbench \
 - `python mindpool/ext/tests/e2e/sso_flow.py`（配 `up.sh` 和模拟身份服务 `fake_oidc.py`）：单点登录入网 10 项，含伪造确认值被拒、跳转不能重放。第一批的 18 项也重跑通过。
 - 在模拟显示器里真跑打好的 Linux 客户端：自动跳过向导 → 用公司账号登录 → 浏览器里允许 → 客户端显示已连接；个人 ⇄ 工作来回切换；管理员停用后客户端立刻锁住。
 - 主题 35 个单元测试，客户端模式逻辑 5 个测试。
-- macOS、Windows 安装包只写好了自动构建流程，这里没法实际打包和安装，第一次请在 Actions 里跑一遍。
+- macOS、Windows 安装包只写好了自动构建流程，这里没法实际打包和安装，第一次请在 Actions 里跑一遍。（之后 Windows 包每次都能打出；Mac 包见开头的现状。）
 
 ### 第二批的默认决定和限制
 

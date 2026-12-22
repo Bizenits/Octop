@@ -37,6 +37,7 @@ async def main() -> None:
             msg["session_key"] = key
         await ws.send(json.dumps(msg))
         types: list[str] = []
+        failed = False
         try:
             while True:
                 raw = await asyncio.wait_for(ws.recv(), timeout=60)
@@ -45,6 +46,7 @@ async def main() -> None:
                 types.append(t)
                 if t in ("error",):
                     print("ERROR", f)
+                    failed = True
                 if t in ("text", "text_delta", "message", "assistant"):
                     print("TEXT", json.dumps(f, ensure_ascii=False)[:300])
                 if t in ("tool_start", "tool_end", "tool_result", "tool_call"):
@@ -52,6 +54,8 @@ async def main() -> None:
                 if t in ("done", "turn_end", "turn_done", "end", "final"):
                     print("END", json.dumps(f, ensure_ascii=False)[:600])
                     break
+                if t == "turn.ended" and failed:
+                    break  # a failed turn sends no "done"
         except TimeoutError:
             print("timeout")
         print("thread", thread, "frames", sorted(set(types)))

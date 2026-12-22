@@ -4,7 +4,9 @@ set -euo pipefail
 ROOT=${ROOT:-/tmp/mp}
 REPO=$(cd "$(dirname "$0")/../../../.." && pwd)
 PY="$REPO/.venv/bin/python"; OCTOP="$REPO/.venv/bin/octop"
-pkill -f "octop run" || true; pkill -f fake_openai.py || true; pkill -f fake_oidc.py || true; sleep 2
+pkill -f "octop run" || true; pkill -f fake_openai.py || true; pkill -f fake_oidc.py || true
+# A server still shutting down would write into the folder removed below.
+for _ in $(seq 1 30); do pgrep -f "octop run" >/dev/null || break; sleep 1; done
 rm -rf "$ROOT"; mkdir -p "$ROOT/logs" "$ROOT/proj/docs"
 echo "# 项目说明" > "$ROOT/proj/README.md"; echo "secret" > "$ROOT/outside.txt"; ln -s "$ROOT/outside.txt" "$ROOT/proj/link.txt"
 # Use the built theme when it exists, so the pages can be checked in a browser too.

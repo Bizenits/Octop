@@ -241,7 +241,7 @@ export default function AdminPage() {
         options={[1, 7, 30, 90].map((d) => ({ value: d, label: t("mindpool.admin.days", { count: d }) }))}
       />
       <Table<UsageRow>
-        rowKey={(r) => `${r.user_id}-${r.project_alias}-${r.model}-${r.mode ?? "work"}`}
+        rowKey={(r) => `${r.user_id}-${r.project_alias}-${r.model}-${r.mode ?? "work"}-${r.own_key ? "own" : "company"}`}
         size="small"
         dataSource={usage}
         pagination={{ pageSize: 50 }}
@@ -249,6 +249,12 @@ export default function AdminPage() {
           { title: t("mindpool.admin.user"), dataIndex: "user_label" },
           { title: t("mindpool.admin.project"), dataIndex: "project_alias", render: (v: string) => v || "—" },
           { title: t("mindpool.admin.model"), dataIndex: "model" },
+          {
+            title: t("mindpool.admin.keySource"),
+            dataIndex: "own_key",
+            render: (v?: boolean) =>
+              v ? <Tag color="orange">{t("mindpool.admin.keyOwn")}</Tag> : t("mindpool.admin.keyCompany"),
+          },
           {
             title: t("mindpool.admin.mode"),
             dataIndex: "mode",

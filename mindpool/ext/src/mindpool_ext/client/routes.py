@@ -185,7 +185,7 @@ async def set_server(
             data = json.loads(path.read_text(encoding="utf-8")) or {}
         except ValueError:
             data = {}
-    data.update({"role": "work", "server_url": url})
+    data.update({"role": load_settings().role or "work", "server_url": url})
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     rt = _rt(request)
     rt.state.pending = {}

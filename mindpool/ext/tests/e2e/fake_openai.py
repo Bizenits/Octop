@@ -104,7 +104,7 @@ async def seen() -> list[dict[str, object]]:
 @app.post("/v1/chat/completions")
 async def chat(request: Request):  # type: ignore[no-untyped-def]
     auth = request.headers.get("authorization", "")
-    if auth != "Bearer sk-upstream-secret":
+    if auth not in ("Bearer sk-upstream-secret", "Bearer sk-my-own"):
         return JSONResponse(status_code=401, content={"error": {"message": "bad key"}})
     body = await request.json()
     tools = [

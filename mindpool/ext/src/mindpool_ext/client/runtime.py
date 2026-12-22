@@ -37,6 +37,16 @@ IDLE_INTERVAL = 10
 CATALOG_INTERVAL = 600
 
 
+NEVER = float("-inf")
+
+
+def uses_own_key(model: str, company_models: set[str]) -> bool:
+    """Whether a usage row's ``<provider>/<model>`` is one the employee brought the key for."""
+    if not model or model.startswith(f"{GATEWAY_PROVIDER}/"):
+        return False
+    return model not in company_models
+
+
 def _now() -> int:
     return int(time.time())
 
@@ -49,9 +59,11 @@ class ClientRuntime:
         self._wake = asyncio.Event()
         self._http: httpx.AsyncClient | None = None
         self._relay_http: httpx.AsyncClient | None = None
-        self._last_bundle_at = 0.0
-        self._last_telemetry_at = 0.0
-        self._last_catalog_at = 0.0
+        # monotonic() starts near 0 at boot, so 0.0 would mean "just synced"
+        # on a computer that was turned on a moment ago.
+        self._last_bundle_at = NEVER
+        self._last_telemetry_at = NEVER
+        self._last_catalog_at = NEVER
         self._catalog_lock = asyncio.Lock()
         self._queue: RecordQueue | None = None
         self._reader: TurnReader | None = None
@@ -122,7 +134,7 @@ class ClientRuntime:
         return public_view(self.state, self.server_url)
 
     def kick(self) -> None:
-        self._last_bundle_at = 0.0
+        self._last_bundle_at = NEVER
         self._wake.set()
 
     # ── enrollment ────────────────────────────────────────────────────────
@@ -458,11 +470,37 @@ class ClientRuntime:
             cache[thread_id] = str(getattr(row, "title", "") or "") if row else ""
         return cache[thread_id]
 
+    async def meter_own_models(self) -> None:
+        """Have models with the employee's own key return token counts.
+
+        Upstream leaves ``stream_usage`` off for custom addresses. Those turns
+        then never reach ``usage_log``, and usage has to be reported for own
+        keys as well.
+        """
+        if self.state.bundle.get("lock_model_settings", True):
+            return
+        from octop.infra.agents.providers.store import KIND_TO_PROTOCOL, merge_stream_usage_extra
+
+        repo = self.server.services.provider_repo
+        for row in await asyncio.to_thread(repo.list_all):
+            if row.name == GATEWAY_PROVIDER or not row.enabled:
+                continue
+            if KIND_TO_PROTOCOL.get(row.kind, row.kind) != "openai":
+                continue  # other protocols always return counts
+            extra = json.loads(row.extra_json or "{}")
+            if extra.get("stream_usage") is True:
+                continue
+            repo.update(row.id, extra_json=merge_stream_usage_extra(row.extra_json, True))
+            runtime = getattr(self.server, "app_runtime", None)
+            if runtime is not None:
+                await runtime.agent_registry.on_provider_changed(provider_name=row.name)
+
     async def push_usage(self) -> None:
         assert self._http is not None
         bundle = self.state.bundle or {}
         if self.mode == "personal" and self.state.notice_pending:
             return  # nothing leaves personal mode before the employee confirms
+        await self.meter_own_models()
         level = bundle.get("record_level") or "metadata"
         if not bundle.get("upload_records", True):
             level = "metadata"  # usage only: no conversation titles
@@ -472,10 +510,13 @@ class ClientRuntime:
                 return
             titles: dict[str, str] = {}
             aliases = {p.agent_id: p.alias for p in load_projects()}
+            company = {str(m.get("id")) for m in (bundle.get("gateway") or {}).get("models") or []}
             events = []
             for r in rows:
                 payload = {k: r[k] for k in r if k not in ("id", "ts")}
                 payload["project_alias"] = aliases.get(str(r["agent_id"]), "")
+                # The gateway meters company models; these calls it never sees.
+                payload["own_key"] = uses_own_key(str(r["model"] or ""), company)
                 if level in ("summary", "full"):
                     payload["title"] = self._title(str(r["thread_id"]), titles)
                 events.append(
@@ -541,8 +582,10 @@ class ClientRuntime:
         if self.mode == "personal" and self.state.notice_confirmed == 0:
             self.state.usage_cursor = await asyncio.to_thread(self._max_usage_id)
         self.state.notice_confirmed = max(self.state.notice_confirmed, version)
-        if self.state.records_cursor < 0:
+        if self.state.records_cursor < 0 or self.mode == "personal":
             # Only turns from now on: nothing from before this confirmation.
+            # Personal mode starts over each time, because collection may have
+            # been off under the notice confirmed before.
             self.state.records_cursor = await asyncio.to_thread(self.reader().max_row_id)
         save_state(self.state)
         self._wake.set()

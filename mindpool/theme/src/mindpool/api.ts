@@ -243,6 +243,8 @@ export interface UsageRow {
   project_alias: string;
   model: string;
   mode?: "work" | "personal";
+  /** Reported by the device: a model the employee brought the key for, outside the gateway and quota. */
+  own_key?: boolean;
   calls: number;
   input_tokens: number;
   output_tokens: number;

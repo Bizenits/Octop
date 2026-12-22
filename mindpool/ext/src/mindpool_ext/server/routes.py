@@ -454,13 +454,15 @@ def _user_choices(rt: Any) -> list[dict[str, Any]]:
     return sorted(seen.values(), key=lambda u: str(u["label"]))
 
 
-@admin.get("/usage", summary="Gateway usage per user and model")
+@admin.get("/usage", summary="Usage per user and model: gateway calls and own-key calls")
 async def admin_usage(
     request: Request, days: int = 7, _: Any = Depends(require_admin())
 ) -> dict[str, Any]:
     rt = _rt(request)
     days = max(1, min(days, 90))
-    rows = rt.store.usage_by_user(now() - days * 86400)
+    since = now() - days * 86400
+    rows = [{**r, "own_key": False} for r in rt.store.usage_by_user(since)]
+    rows += [{**r, "own_key": True} for r in rt.store.own_key_usage(since)]
     labels: dict[int, str] = {}
     for r in rows:
         uid = int(r["user_id"])

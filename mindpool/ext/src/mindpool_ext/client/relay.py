@@ -20,6 +20,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from ..settings import mode_label
 from .runtime import SESSION_HEADER, TICKET_HEADER, ClientRuntime, SessionRefused
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,12 @@ router = APIRouter(prefix="/api/mindpool/client/relay/v1", tags=["mindpool"])
 
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"})
 OFFLINE_MESSAGE = "离线：连不上公司服务器，这一轮没有发出。连上后重新发送即可。"
+
+
+# Experts retry 409, 423, 428 and 429 for a minute and then report a rate
+# limit; 401 and 403 are shown as a bad API key. A refusal that only a person
+# can lift answers 400: no retry, and the message is shown as written.
+REFUSED = 400
 
 
 def _rt(request: Request) -> ClientRuntime:
@@ -51,9 +58,9 @@ def _check(request: Request, rt: ClientRuntime) -> JSONResponse | None:
     if scheme.lower() != "bearer" or not hmac.compare_digest(key.strip(), rt.state.relay_secret):
         return _error(401, "bad relay key", "unauthorized")
     if rt.state.locked:
-        return _error(423, rt.state.last_error or "与公司的连接已停用", "locked")
+        return _error(REFUSED, rt.state.last_error or "与公司的连接已停用", "locked")
     if not rt.state.device_token:
-        return _error(409, "这台电脑还没有完成入网", "not_enrolled")
+        return _error(REFUSED, "这台电脑还没有完成入网", "not_enrolled")
     return None
 
 
@@ -73,7 +80,7 @@ async def relay_chat(request: Request) -> Response:
     if (err := _check(request, rt)) is not None:
         return err
     if rt.state.notice_pending:
-        return _error(428, f"请先在“{_page()}”页阅读并确认说明", "notice_pending")
+        return _error(REFUSED, f"请先在“{_page()}”页阅读并确认说明", "notice_pending")
     body = await request.body()
     conversation = request.headers.get(SESSION_HEADER, "").strip()
     try:
@@ -111,6 +118,8 @@ async def relay_chat(request: Request) -> Response:
         if upstream.status_code >= 400 or not stream:
             raw = await upstream.aread()
             await upstream.aclose()
+            if upstream.status_code == 429 and b"quota_exceeded" in raw:
+                return _error(REFUSED, _quota_message(), "quota_exceeded")
             if upstream.status_code in (401, 403):
                 rt.kick()  # the next sync decides whether the device is locked
             return Response(
@@ -137,6 +146,10 @@ def relay_public_prefix() -> str:
 
 
 __all__: list[Any] = ["router", "relay_public_prefix"]
+
+
+def _quota_message() -> str:
+    return f"今天{mode_label()}的公司模型额度已用完，明天自动恢复；急用请联系管理员调整额度。"
 
 
 def _page() -> str:

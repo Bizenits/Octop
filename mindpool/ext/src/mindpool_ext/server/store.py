@@ -603,6 +603,43 @@ class MindpoolStore:
             ).fetchall()
         return [_row(r) for r in rows]
 
+    def own_key_usage(self, since_ts: int) -> list[dict[str, Any]]:
+        """Reported usage of models people brought their own key for, shaped like
+        ``usage_by_user``. These calls do not pass the gateway or count against a quota."""
+        with self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT user_id, payload, {_MODE_OF.format(t='mindpool_events')} AS mode "
+                "FROM mindpool_events WHERE ts >= ? AND kind = 'usage' AND payload LIKE ?",
+                (since_ts, '%"own_key": true%'),
+            ).fetchall()
+        groups: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for r in rows:
+            d = _row(r)
+            p = json.loads(d["payload"] or "{}")
+            if p.get("own_key") is not True:
+                continue
+            key = (
+                int(d["user_id"]),
+                str(p.get("project_alias") or ""),
+                str(p.get("model") or ""),
+                str(d["mode"]),
+            )
+            g = groups.setdefault(
+                key,
+                {
+                    **dict(zip(("user_id", "project_alias", "model", "mode"), key, strict=True)),
+                    "calls": 0,
+                    "input_tokens": 0,
+                    "output_tokens": 0,
+                    "total_tokens": 0,
+                    "errors": 0,
+                },
+            )
+            g["calls"] += int(p.get("model_calls") or 1)
+            for k in ("input_tokens", "output_tokens", "total_tokens"):
+                g[k] += int(p.get(k) or 0)
+        return sorted(groups.values(), key=lambda g: int(g["total_tokens"]), reverse=True)
+
     # ── Reported events ───────────────────────────────────────────────────
 
     def add_events(self, *, user_id: int, device_id: str, events: list[dict[str, Any]]) -> int:

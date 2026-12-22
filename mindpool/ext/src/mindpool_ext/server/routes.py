@@ -18,6 +18,7 @@ from .. import catalog as company_catalog
 from ..records_shape import Redactor, shape_record
 from .analysis import AnalysisSettings, profile
 from .auth import DeviceAuthError, authenticate_device
+from .changes import note_changes
 from .policy import (
     PersonalPolicy,
     WorkPolicy,
@@ -655,7 +656,10 @@ async def admin_patch_knowledge(
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
     if not fields:
         return {"updated": False}
-    return {"updated": _rt(request).analyzer.store.update_knowledge(kid, int(user.id), **fields)}
+    updated = _rt(request).analyzer.store.update_knowledge(kid, int(user.id), **fields)
+    if updated:
+        note_changes({}, fields)
+    return {"updated": updated}
 
 
 @admin.get("/knowledge/export", summary="Approved knowledge as Markdown")
@@ -922,6 +926,7 @@ async def admin_put_catalog(
             404, "no such skill package or published expert on this server"
         ) from None
     rt.store.put_catalog(kind, ref_id, body.required, body.note, int(user.id), body.group_ids)
+    note_changes({}, body.model_dump())
     return {"items": _catalog_items(rt)}
 
 

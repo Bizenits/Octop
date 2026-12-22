@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field, field_validator
 from octop.api.deps import require_admin
 
 from ..settings import mindpool_dir
+from .changes import note_changes
 from .runtime import ServerRuntime
 from .store import now
 
@@ -270,6 +271,7 @@ async def patch_release(
         raise HTTPException(422, "add at least one installer first")
     if fields:
         store.update(version, **fields)
+        note_changes({k: rel.get(k) for k in fields}, fields)
     return _need(store, version)
 
 

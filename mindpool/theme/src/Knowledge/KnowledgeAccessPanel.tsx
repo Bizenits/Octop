@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Form, Spin, Switch, Typography } from "antd";
 import { serverApi, type KnowledgeAccess } from "../mindpool/api";
+import AccessLog from "./AccessLog";
 import "../i18n";
 
 export default function KnowledgeAccessPanel() {
@@ -27,21 +28,24 @@ export default function KnowledgeAccessPanel() {
     }
   };
   return (
-    <Form layout="vertical" style={{ maxWidth: 720 }}>
-      <Typography.Paragraph type="secondary">{t("mindpool.knowledge.explain")}</Typography.Paragraph>
-      <Form.Item label={t("mindpool.knowledge.workTools")} extra={t("mindpool.knowledge.workToolsHint")}>
-        <Switch checked={view.settings.work_tools} onChange={(work_tools) => void save({ work_tools })} />
-      </Form.Item>
-      <Form.Item label={t("mindpool.knowledge.mcp")} extra={t("mindpool.knowledge.mcpHint")}>
-        <Switch checked={view.settings.mcp} onChange={(mcp) => void save({ mcp })} />
-      </Form.Item>
-      {view.settings.mcp ? (
-        <Form.Item label={t("mindpool.knowledge.address")}>
-          <Typography.Text code copyable>
-            {view.mcp_url}
-          </Typography.Text>
+    <>
+      <Form layout="vertical" style={{ maxWidth: 720 }}>
+        <Typography.Paragraph type="secondary">{t("mindpool.knowledge.explain")}</Typography.Paragraph>
+        <Form.Item label={t("mindpool.knowledge.workTools")} extra={t("mindpool.knowledge.workToolsHint")}>
+          <Switch checked={view.settings.work_tools} onChange={(work_tools) => void save({ work_tools })} />
         </Form.Item>
-      ) : null}
-    </Form>
+        <Form.Item label={t("mindpool.knowledge.mcp")} extra={t("mindpool.knowledge.mcpHint")}>
+          <Switch checked={view.settings.mcp} onChange={(mcp) => void save({ mcp })} />
+        </Form.Item>
+        {view.settings.mcp ? (
+          <Form.Item label={t("mindpool.knowledge.address")}>
+            <Typography.Text code copyable>
+              {view.mcp_url}
+            </Typography.Text>
+          </Form.Item>
+        ) : null}
+      </Form>
+      <AccessLog scope="admin" />
+    </>
   );
 }

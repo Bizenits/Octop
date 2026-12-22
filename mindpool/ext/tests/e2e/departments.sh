@@ -49,6 +49,23 @@ curl -s $A/alerts -H "$AH" | j '"   alerts:", sorted((a["label"], a["threshold"]
 curl -s $F/robot | j '"   robot got:", len(d), d[-1][:60]'
 dept sales "{\"managers\":[$BOB],\"work\":{\"approval_tools\":[]}}" >/dev/null
 
+# The company's monthly total stops everyone, before any department budget.
+cq(){ curl -s -X PUT $A/company-quota -H "$AH" -H "$J" -d "{\"monthly_token_quota\":$1}"; }
+CU=$(cq 0 | j 'd["company"]["used_this_month"]'); cq $((CU + 1)) | j '"4b company total saved:", d["company"]["monthly_token_quota"] == d["company"]["used_this_month"] + 1'
+for i in 1 2; do $C "company spend $i" > /tmp/mp/c$i.out 2>&1; done; sleep 1
+grep -ho '公司本月[^"]*额度已用完[^"]*' /tmp/mp/c2.out | head -1 | sed 's/^/   over the total: /'
+curl -s $A/alerts -H "$AH" | j '"   alerts:", sorted((a["threshold"], a["delivery"]) for a in d["alerts"] if a["scope"]=="company")'
+curl -s $F/robot | j '"   robot got:", [t[:60] for t in d if "全公司" in t]'
+cq 0 >/dev/null; $C "after the total" 2>&1 | grep -c '额度已用完' | sed 's/^/   refusals once lifted: /'
+
+# Everything the admin did above is in the operation log; bob cannot read it.
+curl -s "$A/admin-log?limit=200" -H "$AH" > /tmp/mp/log.json
+j '"4c operations:", sorted({r["action"] for r in d["rows"]})' < /tmp/mp/log.json
+j '"   total:", [[c["before"], c["after"]] for r in d["rows"] if r["action"]=="PUT /company-quota" for c in r["changes"]][:1], "department:", sorted({r["target"] for r in d["rows"] if r["action"].startswith("PUT /departments/{")})' < /tmp/mp/log.json
+j '"   manager by name:", [c["after"] for r in d["rows"] for c in r["changes"] if c["field"]=="managers"][-1:]' < /tmp/mp/log.json
+echo "   robot address in the log: $(grep -c '/robot"' /tmp/mp/log.json)"
+curl -s -o /dev/null -w "   bob reading it: HTTP %{http_code}\n" $A/admin-log -H "$BH"
+
 # Catalog items for one department.
 PK=$(curl -s -X POST $S/api/skill-packages -H "$AH" -H "$J" -d '{"name":"研发规范","description":"x","shared":true}' | j 'd["id"]')
 curl -s -X POST $S/api/skill-packages/$PK/skills -H "$AH" -H "$J" -d '{"name":"rev","content":"---\nname: rev\ndescription: r\n---\nx\n"}' >/dev/null

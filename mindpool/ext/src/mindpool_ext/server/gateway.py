@@ -105,6 +105,14 @@ async def chat_completions(request: Request) -> Response:
                 "department_quota_exceeded",
             )
 
+    company_quota = rt.company_quota().monthly_token_quota
+    if company_quota > 0 and rt.store.company_tokens_since(rt.month_start()) >= company_quota:
+        return _error(
+            400,
+            "公司本月的 AI 总额度已用完，请联系管理员",
+            "company_quota_exceeded",
+        )
+
     provider = next((p for p in rows if p.name == route["provider"]), None)
     if provider is None or not provider.api_key:
         return _error(503, "upstream provider is not configured", "upstream_missing")

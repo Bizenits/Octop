@@ -10,6 +10,7 @@ import {
   type PolicyOverride,
 } from "../mindpool/api";
 import ModelSelect from "./ModelSelect";
+import CompanyQuota from "./CompanyQuota";
 import "../i18n";
 
 const text = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -174,8 +175,13 @@ export default function DepartmentsTab() {
   };
   const label = (id: number) => view?.users.find((u) => u.id === id)?.label ?? `#${id}`;
 
+  const saveCompany = async (quota: number) => {
+    if (await run(() => serverApi.saveCompanyQuota(quota))) message.success(t("mindpool.dept.companySaved"));
+  };
+
   return (
     <>
+      {view ? <CompanyQuota value={view.company} onSave={saveCompany} /> : null}
       <Typography.Paragraph type="secondary">{t("mindpool.dept.explain")}</Typography.Paragraph>
       <Table<Department>
         rowKey="group_id"

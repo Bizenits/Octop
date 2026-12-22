@@ -7,6 +7,7 @@ MCP with an OAuth sign-in (mcp_routes.py, oauth.py).
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections import Counter
@@ -32,6 +33,20 @@ class KnowledgeSettings(BaseModel):
         default=False,
         description="Employees may connect other AI apps over MCP with their company account.",
     )
+
+
+def cited_documents(passages: str) -> list[str]:
+    """Names of the documents behind the passages, from the marker upstream appends."""
+    from octop.infra.knowledge.citations import CITATIONS_MARKER_PREFIX, CITATIONS_MARKER_SUFFIX
+
+    _, found, rest = passages.rpartition(CITATIONS_MARKER_PREFIX)
+    if not found:
+        return []
+    try:
+        cited = json.loads(rest.rsplit(CITATIONS_MARKER_SUFFIX, 1)[0])
+    except ValueError:
+        return []
+    return [f"{c.get('kb_name', '')} / {c.get('filename', '')}" for c in cited]
 
 
 def terms(text: str) -> Counter[str]:
@@ -90,10 +105,11 @@ class CompanyKnowledge:
         rows = self._rt.analyzer.store.knowledge(status="approved", limit=MAX_ITEMS)
         return [r for r in rows if not r["group_ids"] or mine & set(r["group_ids"])]
 
-    async def search(self, user_id: int, query: str, k: int = 5) -> str:
+    async def search(self, user_id: int, query: str, k: int = 5, *, via: str) -> str:
         """Matching items and passages as text; each item carries an id for ``read``."""
         parts = []
-        for item in rank_items(self.items_for(user_id), query, k):
+        items = rank_items(self.items_for(user_id), query, k)
+        for item in items:
             content = str(item["content"])
             cut = len(content) > _SNIPPET
             more = f"\n（内容未完，用 {READ_TOOL} 读全文）" if cut else ""
@@ -104,6 +120,14 @@ class CompanyKnowledge:
         passages = await self._passages(user_id, query, k)
         if passages:
             parts.append(f"【知识库文档】\n{passages}")
+        self._rt.knowledge_log.add(
+            user_id=user_id,
+            via=via,
+            action="search",
+            items=[str(i["id"]) for i in items],
+            docs=cited_documents(passages),
+            found=bool(parts),
+        )
         return "\n\n---\n\n".join(parts) or NOTHING_FOUND
 
     async def _passages(self, user_id: int, query: str, k: int) -> str:
@@ -124,6 +148,9 @@ class CompanyKnowledge:
         )
         return text
 
-    def read(self, user_id: int, item_id: str) -> str | None:
+    def read(self, user_id: int, item_id: str, *, via: str) -> str | None:
         item = next((i for i in self.items_for(user_id) if i["id"] == item_id), None)
+        self._rt.knowledge_log.add(
+            user_id=user_id, via=via, action="read", items=[item_id[:64]], found=item is not None
+        )
         return f"# {item['title']}\n\n{item['content']}" if item else None

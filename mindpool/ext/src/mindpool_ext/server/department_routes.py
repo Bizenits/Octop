@@ -11,7 +11,8 @@ from octop.api.deps import current_user, require_admin
 from octop.infra.errors import ErrorCode, OctopError
 
 from .alerts import AlertSettings, send_robot
-from .departments import Department, DepartmentConfig
+from .changes import note
+from .departments import CompanyQuota, Department, DepartmentConfig
 from .policy import DEFAULT_NOTICE, OLD_DEFAULT_NOTICES, connector_kinds, server_chat_models
 from .routes import page, people_overview, profile_for
 from .runtime import ServerRuntime
@@ -40,6 +41,10 @@ def _department_view(rt: ServerRuntime, d: Department) -> dict[str, Any]:
 def _departments_view(rt: ServerRuntime) -> dict[str, Any]:
     return {
         "departments": [_department_view(rt, d) for d in rt.departments.all()],
+        "company": {
+            "monthly_token_quota": rt.company_quota().monthly_token_quota,
+            "used_this_month": rt.store.company_tokens_since(rt.month_start()),
+        },
         "users": [
             {"id": u.id, "label": rt.user_label(u.id)} for u in rt.server.services.user_repo.list()
         ],
@@ -56,6 +61,27 @@ async def admin_departments(request: Request, _: Any = Depends(require_admin()))
     return _departments_view(_rt(request))
 
 
+@admin.put("/company-quota", summary="Change the company's total monthly quota")
+async def admin_put_company_quota(
+    body: CompanyQuota, request: Request, user: Any = Depends(require_admin())
+) -> dict[str, Any]:
+    rt = _rt(request)
+    rt.store.put_policy(body.model_dump(), int(user.id), name="company")
+    return _departments_view(rt)
+
+
+@admin.get("/admin-log", summary="Who changed what on this server, newest first")
+async def admin_operations(
+    request: Request,
+    user_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    _: Any = Depends(require_admin()),
+) -> dict[str, Any]:
+    lim, off = page(limit, offset)
+    return _rt(request).admin_log.list(lim, off, user_id)
+
+
 class OrderBody(BaseModel):
     group_ids: list[str] = Field(
         max_length=500, description="First department wins for people in several."
@@ -69,6 +95,7 @@ async def admin_department_order(
     rt = _rt(request)
     known = {d.group_id for d in rt.departments.all()}
     rt.departments.store.set_order([g for g in body.group_ids if g in known], int(user.id))
+    note("order", "、".join(d.name for d in rt.departments.all()))
     return _departments_view(rt)
 
 

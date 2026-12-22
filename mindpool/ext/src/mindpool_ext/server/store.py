@@ -16,6 +16,8 @@ from typing import Any
 
 from octop.infra.utils.ulid import new_ulid
 
+from .changes import note_changes
+
 SCHEMA = (
     """CREATE TABLE IF NOT EXISTS mindpool_devices (
         device_id      TEXT PRIMARY KEY,
@@ -405,6 +407,13 @@ class MindpoolStore:
             ).fetchone()
         return Device.from_row(r) if r else None
 
+    def get_device(self, device_id: str) -> Device | None:
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT * FROM mindpool_devices WHERE device_id = ?", (device_id,)
+            ).fetchone()
+        return Device.from_row(r) if r else None
+
     def touch_device(self, device_id: str, client_version: str | None = None) -> None:
         with self._db.transaction() as conn:
             if client_version:
@@ -452,7 +461,10 @@ class MindpoolStore:
         return json.loads(d["body"]), int(d["version"])
 
     def put_policy(self, body: dict[str, Any], user_id: int, name: str = "default") -> int:
+        from .admin_log import setting_defaults
+
         ts = now()
+        old, _ = self.get_policy(name)
         with self._db.transaction() as conn:
             r = conn.execute(
                 "SELECT version FROM mindpool_policies WHERE name = ?", (name,)
@@ -471,6 +483,7 @@ class MindpoolStore:
                     "updated_by = ? WHERE name = ?",
                     (json.dumps(body), version, ts, user_id, name),
                 )
+        note_changes({**setting_defaults(name), **(old or {})}, body)
         return version
 
     # ── Work sessions and call tickets ────────────────────────────────────
@@ -583,6 +596,16 @@ class MindpoolStore:
                     department_id,
                 ),
             )
+
+    def company_tokens_since(self, since_ts: int) -> int:
+        """Gateway tokens of everyone, both modes together."""
+        with self._db.connect() as conn:
+            r = conn.execute(
+                "SELECT COALESCE(SUM(total_tokens), 0) AS n FROM mindpool_gateway_usage "
+                "WHERE ts >= ?",
+                (since_ts,),
+            ).fetchone()
+        return int(_row(r)["n"])
 
     def department_tokens_since(self, department_id: str, since_ts: int) -> int:
         """Gateway tokens counted against a department, both modes together."""

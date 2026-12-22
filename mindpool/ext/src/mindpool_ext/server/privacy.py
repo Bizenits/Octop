@@ -3,7 +3,8 @@
 Work content goes: records, scores, usage events, call sessions, alerts and
 knowledge that was not adopted. Counts that others rely on stay without the
 person: gateway usage and adopted knowledge move to user 0. The audit trail
-(who looked at records, who confirmed the notice, and this deletion) stays.
+(who looked at records, who confirmed the notice, what admins changed, and
+this deletion) stays.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ DELETED = {
     "enrollments": ("mindpool_enrollments", ""),
     "tokens": ("mindpool_oauth_grants", ""),
     "twin": ("mindpool_twin_items", ""),
+    "knowledge_access": ("mindpool_knowledge_access", ""),
     "knowledge_not_adopted": ("mindpool_knowledge", " AND status <> 'approved'"),
 }
 # What stays without the person.

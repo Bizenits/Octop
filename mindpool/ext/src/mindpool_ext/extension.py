@@ -96,8 +96,10 @@ class MindpoolExtension:
                 routes,
                 twin_routes,
             )
+            from .server.admin_log import install_admin_log
 
             app.state.mindpool_server = self._server_rt
+            install_admin_log(app, self._server_rt)
             app.include_router(routes.router)
             app.include_router(routes.admin)
             app.include_router(department_routes.admin)

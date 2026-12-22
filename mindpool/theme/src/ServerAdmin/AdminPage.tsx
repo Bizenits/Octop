@@ -16,6 +16,7 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
+import OperationsPanel from "./OperationsPanel";
 import RecordsView from "../WorkRecords/RecordsView";
 import ReleasesTab from "../Releases/ReleasesTab";
 import InsightsTab from "../Insights/InsightsTab";
@@ -299,7 +300,8 @@ export default function AdminPage() {
 
   const auditTab = (
     <>
-      <h4>{t("mindpool.admin.viewsTitle")}</h4>
+      <OperationsPanel />
+      <h4 style={{ marginTop: 24 }}>{t("mindpool.admin.viewsTitle")}</h4>
       <Table<RecordView>
         rowKey="id"
         size="small"
@@ -338,6 +340,7 @@ export default function AdminPage() {
   return (
     <PageShell title={t("mindpool.admin.title")} subtitle={t("mindpool.admin.subtitle")}>
       <Tabs
+        destroyInactiveTabPane
         items={[
           { key: "devices", label: t("mindpool.admin.tabs.devices"), children: devicesTab },
           { key: "policy", label: t("mindpool.admin.tabs.policy"), children: policyTab },

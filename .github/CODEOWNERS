@@ -1,0 +1,26 @@
+# Who must review what, see mindpool/CONTRIBUTING.md section 4. The last match
+# wins. Every owner is @Bizenits until the module owners are named; replace the
+# account on a line to hand that directory over. Applies to pull requests into
+# branches that carry this file, and blocks merging only once branch protection
+# asks for code owner review.
+
+# Upstream files: only the maintainer merges changes here.
+*                                                   @Bizenits
+
+# Server owner
+/mindpool/ext/src/mindpool_ext/server/              @Bizenits
+# Client owner
+/mindpool/ext/src/mindpool_ext/client/              @Bizenits
+# Maintainer and security review
+/mindpool/ext/src/mindpool_ext/records_shape.py     @Bizenits
+/mindpool/ext/src/mindpool_ext/server/auth.py       @Bizenits
+/mindpool/ext/src/mindpool_ext/server/oauth.py      @Bizenits
+# Interface owner
+/mindpool/theme/                                    @Bizenits
+# Maintainer
+/mindpool/desktop/                                  @Bizenits
+/.github/                                           @Bizenits
+/mindpool/manual/                                   @Bizenits
+/mindpool/*.md                                      @Bizenits
+# Product owner
+/mindpool/brand/                                    @Bizenits

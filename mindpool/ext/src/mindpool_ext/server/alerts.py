@@ -230,7 +230,7 @@ class Alerts:
 
 
 def message(scope: str, label: str, threshold: int, used: int, quota: int) -> str:
-    who = f"部门“{label}”本月" if scope == "department" else f"{label} 今天"
+    who = {"company": "全公司本月", "department": f"部门“{label}”本月"}.get(scope, f"{label} 今天")
     state = (
         "的 AI 额度已用完，新的调用会被拒绝"
         if threshold >= 100

@@ -10,9 +10,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from fastapi import Request
 
+from .admin_log import AdminLog
 from .alerts import Alerts
 from .company_knowledge import CompanyKnowledge
-from .departments import Department, Departments, effective_policy
+from .departments import CompanyQuota, Department, Departments, effective_policy
+from .knowledge_log import KnowledgeLog
 from .oauth import OAuthStore
 from .policy import PersonalPolicy, WorkPolicy
 from .privacy import PrivacyStore
@@ -26,6 +28,8 @@ class ServerRuntime:
         self.store = MindpoolStore(server.services.db)
         self.departments = Departments(server)
         self.alerts = Alerts(self)
+        self.admin_log = AdminLog(self)
+        self.knowledge_log = KnowledgeLog(self)
         self.privacy = PrivacyStore(server.services.db)
         self.knowledge = CompanyKnowledge(self)
         self.oauth = OAuthStore(server.services.db)
@@ -49,6 +53,8 @@ class ServerRuntime:
         self.releases.ensure_schema()
         self.departments.store.ensure_schema()
         self.alerts.ensure_schema()
+        self.admin_log.ensure_schema()
+        self.knowledge_log.ensure_schema()
         self.privacy.ensure_schema()
         self.oauth.ensure_schema()
         self.twins.ensure_schema()
@@ -84,6 +90,10 @@ class ServerRuntime:
         mine = self.departments.of_user(user_id)
         overrides = [d.config.personal if mode == "personal" else d.config.work for d in mine]
         return effective_policy(base, overrides), version, (mine[0] if mine else None)
+
+    def company_quota(self) -> CompanyQuota:
+        body, _ = self.store.get_policy("company")
+        return CompanyQuota.model_validate(body) if body else CompanyQuota()
 
     def _local_midnight(self) -> datetime:
         try:
@@ -121,6 +131,17 @@ class ServerRuntime:
                 quota=dept.config.monthly_token_quota,
             )
 
+        company = self.company_quota().monthly_token_quota
+        if company > 0:
+            self.alerts.raise_if_crossed(
+                scope="company",
+                subject="all",
+                label="",
+                period=today.strftime("%Y-%m"),
+                used=self.store.company_tokens_since(self.month_start()),
+                quota=company,
+            )
+
     def maybe_purge_records(self) -> None:
         """Apply the retention setting, at most once an hour."""
         t = time.time()
@@ -130,6 +151,8 @@ class ServerRuntime:
         for mode in ("work", "personal"):
             policy, _ = self.policy(mode)
             self.store.purge_records(policy.retention_days, mode)
+            if mode == "work":
+                self.knowledge_log.purge(policy.retention_days)
 
     def provider_rows(self) -> list[Any]:
         rows: list[Any] = self.server.services.provider_repo.list_all()

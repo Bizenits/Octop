@@ -38,3 +38,11 @@ curl -s -X PUT $A/knowledge-access -H "$AH" -H "$J" -d '{"work_tools":false,"mcp
 ask "$Q" | grep -o 'search_company_knowledge is not a valid tool' | head -1 | sed 's/^/6 work-mode search closed: /'
 curl -s http://127.0.0.1:19100/seen | j '"   offered to the model:", "search_company_knowledge" in d[-1]["tools"]'
 curl -s -X PUT $A/knowledge-access -H "$AH" -H "$J" -d '{"work_tools":true,"mcp":false}' >/dev/null
+
+curl -s "$A/knowledge-access/log?limit=200" -H "$AH" > /tmp/mp/klog.json
+j '"7 logged:", sorted({(r["user_label"], r["via"], r["action"], r["found"]) for r in d["rows"]})' < /tmp/mp/klog.json
+j '"   items by title:", sorted({i for r in d["rows"] if r["found"] for i in r["items"]})' < /tmp/mp/klog.json
+j '"   search words kept:", any("周报 结论" in json.dumps(r, ensure_ascii=False) for r in d["rows"])' < /tmp/mp/klog.json
+curl -s $S/api/mindpool/me/knowledge-access -H "$ME" | j '"   alice sees her own:", d["total"] > 0, {r["user_label"] for r in d["rows"]}'
+curl -s -o /dev/null -w "   alice reading everyone's: HTTP %{http_code}\n" $A/knowledge-access/log -H "$ME"
+curl -s $A/record-views -H "$AH" | j '"   the view is logged:", any(v["action"]=="knowledge_log" for v in d)'

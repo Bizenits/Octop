@@ -38,7 +38,7 @@
 | `mindpool/brand/` | 品牌 | 产品负责人 |
 | `mindpool/manual/`、`README.md`、`CHANGELOG.md`、`ROADMAP.md` | 文档 | 维护者 |
 
-建议在仓库加 `CODEOWNERS`，按上表自动请求评审。
+`.github/CODEOWNERS` 按上表自动请求评审。各负责人的账号还没定，先都写 `@Bizenits`；定了以后改对应那几行。GitHub 不会请合并请求的作者评审自己；要把“负责人批准”设为合并的条件，需在分支保护里打开。
 
 ## 5. 分支
 
@@ -97,7 +97,7 @@
 | 桌面端 | `cd mindpool/desktop && node --test --experimental-strip-types main/mode.test.ts main/update.test.ts` |
 | 端到端（涉及后端流程时） | `mindpool/ext/tests/e2e/` 下相关脚本 |
 
-待办：把上表做成 `.github/workflows/mindpool-ci.yml`，在指向 `mindpool/main` 的合并请求上自动运行（公开仓库的标准机器不占免费额度），并在分支保护里设为必需检查。上游自带的 `ci.yml` 等工作流也会在 fork 上运行，可在仓库设置里只保留 Mindpool 需要的工作流。
+除端到端外，都由 `.github/workflows/mindpool-ci.yml` 自动运行：指向 `mindpool/main` 的合并请求，以及推送到 `mindpool/main` 时（公开仓库的标准机器不占免费额度）。端到端仍要在本机跑，结果写进合并请求。待办（仓库管理员）：在分支保护里把 `Python (ruff, mypy, pytest)`、`Interface (tsc, vitest, build, brand)`、`Desktop (unit tests)` 设为必需检查。上游自带的 `ci.yml` 等工作流也会在 fork 上运行，可在仓库设置里只保留 Mindpool 需要的工作流。
 
 ## 9. 版本与发布
 

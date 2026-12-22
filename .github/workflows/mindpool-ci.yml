@@ -1,0 +1,76 @@
+name: Mindpool checks
+
+# The checks every change to mindpool/main must pass, as listed in
+# mindpool/CONTRIBUTING.md section 8. Also runs on pushes to mindpool/main, so
+# work that lands without a pull request is checked too. The end-to-end scripts
+# in mindpool/ext/tests/e2e are still run by hand.
+
+on:
+  pull_request:
+    branches: ["mindpool/main"]
+  push:
+    branches: ["mindpool/main"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mindpool-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python (ruff, mypy, pytest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+      - name: Install Octop and the extension
+        run: |
+          uv sync
+          uv pip install -e mindpool/ext
+      # --no-sync: a sync would remove the extension again.
+      - name: Style
+        run: |
+          uv run --no-sync ruff check mindpool/ext
+          uv run --no-sync ruff format --check mindpool/ext
+      - name: Types
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync mypy mindpool/ext/src
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync pytest -q mindpool/ext/tests
+
+  theme:
+    name: Interface (tsc, vitest, build, brand)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - name: Build the theme
+        env:
+          # Type checking the whole dashboard plus the theme needs more than Node's default heap.
+          NODE_OPTIONS: --max-old-space-size=6144
+        run: bash mindpool/theme/scripts/build.sh
+
+  desktop:
+    name: Desktop (unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+      - name: Unit tests
+        working-directory: mindpool/desktop
+        run: node --test --experimental-strip-types main/mode.test.ts main/update.test.ts

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import current_user, require_admin
 
+from .changes import note_changes
 from .runtime import ServerRuntime
 from .twins import Kind, TwinError, TwinItem, TwinSettings, shareable
 
@@ -242,6 +243,7 @@ async def admin_share_twin(
     rt = _rt(request)
     try:
         rt.twins.decide_share(user_id, body.approve, body.group_ids)
+        note_changes({}, body.model_dump())
     except TwinError as exc:
         raise _refuse(exc) from exc
     return _admin_view(rt)
@@ -262,6 +264,7 @@ async def admin_hand_over_twin(
             rt.twins.hand_over(user_id, body.successor_id)
         else:
             rt.twins.unfreeze(user_id)
+        note_changes({}, body.model_dump())
     except TwinError as exc:
         raise _refuse(exc) from exc
     return _admin_view(rt)

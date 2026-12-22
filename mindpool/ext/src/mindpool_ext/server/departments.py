@@ -14,6 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .changes import note_changes
 from .policy import ModelRoute, WorkPolicy
 from .store import now
 
@@ -58,6 +59,15 @@ class DepartmentConfig(BaseModel):
     personal: PolicyOverride = Field(default_factory=PolicyOverride)
 
 
+class CompanyQuota(BaseModel):
+    monthly_token_quota: int = Field(
+        default=0,
+        ge=0,
+        description="Tokens a month for the whole company, work and personal mode together; "
+        "0 = no limit.",
+    )
+
+
 @dataclass(frozen=True)
 class Department:
     group_id: str
@@ -93,6 +103,7 @@ class DepartmentStore:
         return out
 
     def put(self, group_id: str, config: DepartmentConfig, user_id: int) -> None:
+        _, old = self.rows().get(group_id, (UNSORTED, DepartmentConfig()))
         values = (
             json.dumps(config.managers),
             config.monthly_token_quota,
@@ -113,6 +124,7 @@ class DepartmentStore:
                 "personal = ?, updated_at = ?, updated_by = ? WHERE user_group_id = ?",
                 values,
             )
+        note_changes(old.model_dump(), config.model_dump())
 
     def set_order(self, group_ids: list[str], user_id: int) -> None:
         ts = now()

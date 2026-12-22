@@ -8,6 +8,7 @@ A=$S/api/mindpool/admin/privacy; J='content-type: application/json'; AG=$(cat /t
 V=$(curl -s $W/api/mindpool/client/status -H "$H" | j 'd["notice"]["version"]')
 curl -s -X POST $W/api/mindpool/client/consent -H "$H" -H "$J" -d "{\"version\":$V}" >/dev/null
 $PY $E/chat.py $W $WT $AG 'hello' >/dev/null 2>&1
+$PY $E/chat.py $W $WT $AG 'CALL search_company_knowledge {"query":"周报"}' >/dev/null 2>&1
 echo "   waiting for the record…"; sleep 80
 
 curl -s $S/api/mindpool/me/devices -H "$ME" | j '"1 alice sees her computers:", [(x["mode"], x["status"]) for x in d]'

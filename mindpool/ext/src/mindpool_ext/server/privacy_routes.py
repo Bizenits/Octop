@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from octop.api.deps import require_admin
 
+from .changes import note
 from .runtime import ServerRuntime
 
 admin = APIRouter(prefix="/api/mindpool/admin/privacy", tags=["mindpool"])
@@ -76,4 +77,5 @@ async def privacy_erase(
     counts = rt.privacy.erase(
         user_id, rt.user_label(user_id), int(user.id), drop_adopted=body.drop_adopted
     )
+    note("drop_adopted", body.drop_adopted)
     return {"counts": counts}

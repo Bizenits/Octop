@@ -60,6 +60,8 @@ def rt(tmp_path):
     rt.store.ensure_schema()
     rt.departments.store.ensure_schema()
     rt.alerts.ensure_schema()
+    rt.admin_log.ensure_schema()
+    rt.knowledge_log.ensure_schema()
     return rt
 
 

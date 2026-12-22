@@ -17,6 +17,7 @@ from octop.api.deps import current_user, require_admin
 from .auth import DeviceAuthError, authenticate_device, bearer
 from .company_knowledge import READ_TOOL, SEARCH_TOOL, KnowledgeSettings
 from .oauth import SCOPE, OAuthError, redirect_with
+from .routes import page
 from .runtime import ServerRuntime
 
 MCP_PATH = "/api/mindpool/mcp/knowledge"
@@ -231,6 +232,14 @@ async def my_apps(request: Request, user: Any = Depends(current_user)) -> dict[s
     }
 
 
+@router.get("/me/knowledge-access", summary="My own searches of company knowledge")
+async def my_knowledge_access(
+    request: Request, limit: int = 50, offset: int = 0, user: Any = Depends(current_user)
+) -> dict[str, Any]:
+    lim, off = page(limit, offset)
+    return _rt(request).knowledge_log.list(lim, off, int(user.id))
+
+
 @router.post("/me/apps/{grant_id}/revoke", summary="Disconnect one of my AI apps")
 async def revoke_my_app(
     grant_id: str, request: Request, user: Any = Depends(current_user)
@@ -285,9 +294,9 @@ async def _call_tool(rt: ServerRuntime, user_id: int, params: dict[str, Any]) ->
             return _text("query is required", error=True)
         k = args.get("k")
         limit = min(20, max(1, k)) if isinstance(k, int) else 5
-        return _text(await rt.knowledge.search(user_id, query, limit))
+        return _text(await rt.knowledge.search(user_id, query, limit, via="app"))
     if params.get("name") == READ_TOOL:
-        found = rt.knowledge.read(user_id, str(args.get("id") or ""))
+        found = rt.knowledge.read(user_id, str(args.get("id") or ""), via="app")
         return _text(found) if found else _text("没有这条知识，或你没有权限", error=True)
     return _text(f"Unknown tool: {params.get('name')}", error=True)
 
@@ -379,12 +388,12 @@ def _work_user(request: Request) -> int:
 @router.post("/device/knowledge/search", summary="Search company knowledge from work mode")
 async def device_search(body: SearchBody, request: Request) -> dict[str, str]:
     user_id = _work_user(request)
-    return {"text": await _rt(request).knowledge.search(user_id, body.query, body.k)}
+    return {"text": await _rt(request).knowledge.search(user_id, body.query, body.k, via="work")}
 
 
 @router.post("/device/knowledge/read", summary="Read one knowledge item from work mode")
 async def device_read(body: ReadBody, request: Request) -> dict[str, str]:
-    text = _rt(request).knowledge.read(_work_user(request), body.id)
+    text = _rt(request).knowledge.read(_work_user(request), body.id, via="work")
     return {"text": text or "没有这条知识，或你没有权限。"}
 
 
@@ -403,6 +412,22 @@ def _access_view(request: Request) -> dict[str, Any]:
 @admin.get("", summary="Who can search company knowledge, and from where")
 async def get_access(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
     return _access_view(request)
+
+
+@admin.get("/log", summary="Who searched or read company knowledge (the view is logged)")
+async def knowledge_access_log(
+    request: Request,
+    user_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    user: Any = Depends(require_admin()),
+) -> dict[str, Any]:
+    rt = _rt(request)
+    lim, off = page(limit, offset)
+    rt.store.log_record_view(
+        viewer_id=int(user.id), owner_id=user_id or 0, record_id="", action="knowledge_log"
+    )
+    return rt.knowledge_log.list(lim, off, user_id, for_admin=True)
 
 
 @admin.put("", summary="Open or close work-mode search and the MCP endpoint")

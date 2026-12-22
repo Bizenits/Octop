@@ -272,6 +272,33 @@ export interface DepartmentsView {
   users: { id: number; label: string }[];
   available_models: { provider: string; model: string; name?: string }[];
   connector_kinds: ConnectorKind[];
+  company: { monthly_token_quota: number; used_this_month: number };
+}
+
+export interface Paged<T> {
+  total: number;
+  rows: T[];
+}
+
+/** One admin change; "…" stands for a text or secret that is not copied. */
+export interface AdminOperation {
+  id: string;
+  ts: number;
+  user_label: string;
+  action: string;
+  target: string;
+  changes: { field: string; before: unknown; after: unknown }[];
+}
+
+export interface KnowledgeUse {
+  id: string;
+  ts: number;
+  user_label: string;
+  via: string;
+  action: "search" | "read";
+  found: boolean;
+  items: string[];
+  docs: string[];
 }
 
 export type RobotKind = "feishu" | "wecom" | "dingtalk";
@@ -284,7 +311,7 @@ export interface AlertSettings {
 export interface QuotaAlert {
   id: string;
   ts: number;
-  scope: "user" | "department";
+  scope: "user" | "department" | "company";
   label: string;
   period: string;
   threshold: number;
@@ -669,6 +696,16 @@ export const serverApi = {
     request<DepartmentsView>(`/mindpool/admin/departments/${enc(id)}`, put(config)),
   orderDepartments: (group_ids: string[]) =>
     request<DepartmentsView>("/mindpool/admin/departments/order", put({ group_ids })),
+  saveCompanyQuota: (monthly_token_quota: number) =>
+    request<DepartmentsView>("/mindpool/admin/company-quota", put({ monthly_token_quota })),
+  adminLog: (limit: number, offset: number, userId?: number) =>
+    request<Paged<AdminOperation> & { people: { id: number; label: string }[] }>(
+      `/mindpool/admin/admin-log?limit=${limit}&offset=${offset}${userId === undefined ? "" : `&user_id=${userId}`}`,
+    ),
+  knowledgeLog: (scope: "admin" | "me", limit: number, offset: number) =>
+    request<Paged<KnowledgeUse>>(
+      `/mindpool/${scope === "admin" ? "admin/knowledge-access/log" : "me/knowledge-access"}?limit=${limit}&offset=${offset}`,
+    ),
   alerts: () => request<{ settings: AlertSettings; alerts: QuotaAlert[] }>("/mindpool/admin/alerts"),
   saveAlerts: (body: {
     send_personal: boolean;

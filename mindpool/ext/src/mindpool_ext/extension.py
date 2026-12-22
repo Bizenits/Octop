@@ -23,6 +23,28 @@ async def info() -> dict[str, Any]:
     return {"role": s.role, "version": __version__}
 
 
+_UPGRADE_PATHS = ("/api/update/upgrade", "/api/update/check", "/api/update/restart")
+_UPGRADE_MESSAGE = (
+    "Mindpool 由公司统一升级，不从 Octop 拉取新版本：桌面客户端从公司服务器检查更新；"
+    "服务端请更新 Mindpool 的 Docker 镜像。"
+)
+
+
+def _block_upstream_upgrade(app: Any) -> None:
+    """Upstream upgrades itself from PyPI, which would replace Mindpool with plain Octop."""
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+
+    @app.middleware("http")  # type: ignore[untyped-decorator]
+    async def _no_pypi_upgrade(request: Request, call_next: Any) -> Any:
+        if request.method == "POST" and request.url.path in _UPGRADE_PATHS:
+            return JSONResponse(
+                status_code=409,
+                content={"error": {"code": "MINDPOOL_MANAGED", "message": _UPGRADE_MESSAGE}},
+            )
+        return await call_next(request)
+
+
 class MindpoolExtension:
     """Octop runs ``on_startup`` before it builds the app, so the runtimes are
     created by whichever hook comes first and shared with the other."""
@@ -60,15 +82,19 @@ class MindpoolExtension:
 
     def configure_app(self, app: Any, server: Any) -> None:
         app.include_router(info_router)
+        if self.settings.role is not None:
+            _block_upstream_upgrade(app)
         self._ensure_runtime(server)
         role = self.settings.role
         if role == "server":
-            from .server import gateway, routes
+            from .server import gateway, releases, routes
 
             app.state.mindpool_server = self._server_rt
             app.include_router(routes.router)
             app.include_router(routes.admin)
             app.include_router(gateway.router)
+            app.include_router(releases.public)
+            app.include_router(releases.admin)
         elif role == "work":
             from .client import routes as client_routes
 
@@ -86,7 +112,7 @@ class MindpoolExtension:
         prefixes: list[str] = []
         if self.settings.role == "server":
             exact += ["/api/mindpool/enroll/start", "/api/mindpool/enroll/poll"]
-            prefixes += ["/api/mindpool/device/", "/api/mindpool/gw/"]
+            prefixes += ["/api/mindpool/device/", "/api/mindpool/gw/", "/api/mindpool/desktop/"]
         elif self.settings.role == "work":
             # The relay checks its own key and only answers loopback callers.
             prefixes += ["/api/mindpool/client/relay/"]

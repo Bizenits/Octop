@@ -1,5 +1,5 @@
 /** Typed wrappers for the Mindpool extension's HTTP API. */
-import { request } from "@/api/request";
+import { request, requestUpload } from "@/api/request";
 
 const json = (body: unknown): RequestInit => ({
   method: "POST",
@@ -313,7 +313,63 @@ function query(q: RecordQuery): string {
   return s ? `?${s}` : "";
 }
 
+export type ReleasePlatform = "mac_arm" | "mac_intel" | "win_x64" | "win_arm" | "linux_x64";
+
+export interface ReleaseAsset {
+  name: string;
+  ext: string;
+  sha256: string;
+  size?: number;
+  url?: string;
+}
+
+export interface Release {
+  version: string;
+  notes: string;
+  required: boolean;
+  published: boolean;
+  assets: Partial<Record<ReleasePlatform, ReleaseAsset>>;
+  created_at: number;
+}
+
+export interface ReleaseList {
+  releases: Release[];
+  latest: { tag: string } | null;
+  min_version: string;
+}
+
 export const serverApi = {
+  releases: () => request<ReleaseList>("/mindpool/admin/releases"),
+  createRelease: (version: string, notes: string, required: boolean) =>
+    request<Release>("/mindpool/admin/releases", json({ version, notes, required })),
+  patchRelease: (version: string, patch: Partial<Pick<Release, "notes" | "required" | "published">>) =>
+    request<Release>(`/mindpool/admin/releases/${enc(version)}`, { ...json(patch), method: "PATCH" }),
+  deleteRelease: (version: string) =>
+    request<{ deleted: boolean }>(`/mindpool/admin/releases/${enc(version)}`, { method: "DELETE" }),
+  uploadAsset: (
+    version: string,
+    platform: ReleasePlatform,
+    file: File,
+    onProgress?: (percent: number) => void,
+  ) => {
+    const body = new FormData();
+    body.append("file", file);
+    return requestUpload<Release>(
+      `/mindpool/admin/releases/${enc(version)}/assets/${platform}/upload`,
+      body,
+      {},
+      onProgress,
+    );
+  },
+  linkAsset: (version: string, platform: ReleasePlatform, url: string, sha256: string) =>
+    request<Release>(`/mindpool/admin/releases/${enc(version)}/assets/${platform}/link`, {
+      ...json({ url, sha256 }),
+      method: "PUT",
+    }),
+  removeAsset: (version: string, platform: ReleasePlatform) =>
+    request<Release>(`/mindpool/admin/releases/${enc(version)}/assets/${platform}`, {
+      method: "DELETE",
+    }),
   myRecords: (q: RecordQuery = {}) => request<WorkRecordRow[]>(`/mindpool/me/records${query(q)}`),
   myRecord: (id: string) => request<WorkRecord>(`/mindpool/me/records/${enc(id)}`),
   records: (q: RecordQuery = {}) => request<WorkRecordRow[]>(`/mindpool/admin/records${query(q)}`),

@@ -23,6 +23,47 @@ export function rebrand(text: string): string {
   return text.replace(VISIBLE, "Mindpool");
 }
 
+const HOOK = "(globalThis as any).__mindpoolUpdate";
+
+/**
+ * Point the shell's update flow at the company server (main/update.ts).
+ * Each replacement must match exactly once, or the build stops: a silent miss
+ * would leave the client asking Octop for upgrades.
+ */
+const UPDATE_PATCHES: { file: string; from: string; to: string }[] = [
+  {
+    file: "main/index.ts",
+    from: "net.fetch(UPDATE_ENDPOINT, {",
+    to: `net.fetch(${HOOK}.endpoint(), {`,
+  },
+  {
+    file: "main/index.ts",
+    from: "verify: async () => true,",
+    to: `verify: async (path: string) => ${HOOK}.verify(path, selected),`,
+  },
+  {
+    file: "main/update/update-coordinator.ts",
+    from: 'return parsed.protocol === "https:" && parsed.hostname === ALLOWED_DOWNLOAD_HOST;',
+    to: `return ${HOOK}.allowDownload(parsed.href);`,
+  },
+  {
+    file: "main/update/update-coordinator.ts",
+    from: "return null; // Linux is not in the current manifest keys (§6.1).",
+    to: 'return arch === "x64" ? ("linux_x64" as PlatformKey) : null;',
+  },
+];
+
+export function patchUpdates(path: string, code: string): string {
+  let out = code;
+  for (const p of UPDATE_PATCHES) {
+    if (!path.endsWith(p.file)) continue;
+    const n = out.split(p.from).length - 1;
+    if (n !== 1) throw new Error(`mindpool-brand: expected one "${p.from}" in ${p.file}, found ${n}`);
+    out = out.replace(p.from, p.to);
+  }
+  return out;
+}
+
 function norm(p: string): string {
   return p.replace(/\\/g, "/");
 }
@@ -46,7 +87,7 @@ export function mindpoolBrand(): Plugin {
       const path = norm(id.split("?")[0]);
       if (!path.startsWith(shell) || path.includes("/node_modules/")) return null;
       if (!/\.(ts|tsx)$/.test(path) || /\.test\.tsx?$/.test(path)) return null;
-      const next = rebrand(code);
+      const next = rebrand(patchUpdates(path, code));
       return next === code ? null : { code: next, map: null };
     },
     transformIndexHtml(html) {

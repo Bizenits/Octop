@@ -118,11 +118,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Read package version
+      - name: Read the Mindpool version
+        # The client's version is Mindpool's own (tag mindpool-v1.1.0 → 1.1.0,
+        # otherwise mindpool/VERSION). Updates compare against it.
         run: |
           set -euo pipefail
-          VER=$(sed -nE 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' pyproject.toml | head -1)
+          if [[ "${GITHUB_REF_NAME}" == mindpool-v* ]]; then VER="${GITHUB_REF_NAME#mindpool-v}"; else VER=$(tr -d '[:space:]' < mindpool/VERSION); fi
           echo "OCTOP_VERSION=${VER}" >> "$GITHUB_ENV"
+          echo "Mindpool ${VER}"
 
       - uses: actions/download-artifact@v8
         with:
@@ -211,7 +214,7 @@ jobs:
         working-directory: desktop/src
         run: |
           pnpm install --frozen-lockfile
-          node --experimental-strip-types --test ../../mindpool/desktop/main/mode.test.ts
+          node --experimental-strip-types --test ../../mindpool/desktop/main/mode.test.ts ../../mindpool/desktop/main/update.test.ts
 
       - name: Build installers
         working-directory: desktop/src

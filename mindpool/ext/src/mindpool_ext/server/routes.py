@@ -10,12 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from octop.api.deps import current_user, require_admin
+from octop.api.deps import current_user
 from octop.infra.errors import ErrorCode, OctopError
 
 from .. import __version__
 from .. import catalog as company_catalog
 from ..records_shape import Redactor, shape_record
+from .access import admin_user
 from .analysis import AnalysisSettings, profile
 from .auth import DeviceAuthError, authenticate_device
 from .changes import note_changes
@@ -371,9 +372,7 @@ admin = APIRouter(prefix="/api/mindpool/admin", tags=["mindpool"])
 
 
 @admin.get("/devices", summary="All enrolled work devices")
-async def admin_devices(
-    request: Request, _: Any = Depends(require_admin())
-) -> list[dict[str, Any]]:
+async def admin_devices(request: Request, _: Any = Depends(admin_user)) -> list[dict[str, Any]]:
     rt = _rt(request)
     labels: dict[int, str] = {}
     out = []
@@ -388,13 +387,13 @@ async def admin_devices(
 
 @admin.post("/devices/{device_id}/revoke", summary="Revoke a device")
 async def admin_revoke(
-    device_id: str, request: Request, _: Any = Depends(require_admin())
+    device_id: str, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, bool]:
     return {"revoked": _rt(request).store.revoke_device(device_id)}
 
 
 @admin.get("/policy", summary="The work policy and the models it resolves to")
-async def admin_get_policy(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def admin_get_policy(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     rt = _rt(request)
     policy, version = rt.policy()
     rows = rt.provider_rows()
@@ -412,7 +411,7 @@ async def admin_get_policy(request: Request, _: Any = Depends(require_admin())) 
 
 @admin.put("/policy", summary="Replace the work policy")
 async def admin_put_policy(
-    body: WorkPolicy, request: Request, user: Any = Depends(require_admin())
+    body: WorkPolicy, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     old, _ = rt.policy()
@@ -427,7 +426,7 @@ async def admin_put_policy(
 
 @admin.get("/policy/personal", summary="The personal-mode policy")
 async def admin_get_personal_policy(
-    request: Request, _: Any = Depends(require_admin())
+    request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     policy, version = rt.policy("personal")
@@ -446,7 +445,7 @@ async def admin_get_personal_policy(
 
 @admin.put("/policy/personal", summary="Replace the personal-mode policy")
 async def admin_put_personal_policy(
-    body: PersonalPolicy, request: Request, user: Any = Depends(require_admin())
+    body: PersonalPolicy, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     old, _ = rt.policy("personal")
@@ -473,7 +472,7 @@ def _user_choices(rt: Any) -> list[dict[str, Any]]:
 
 @admin.get("/usage", summary="Usage per user and model: gateway calls and own-key calls")
 async def admin_usage(
-    request: Request, days: int = 7, _: Any = Depends(require_admin())
+    request: Request, days: int = 7, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     days = max(1, min(days, 90))
@@ -490,9 +489,7 @@ async def admin_usage(
 
 
 @admin.get("/sessions", summary="Registered work sessions")
-async def admin_sessions(
-    request: Request, _: Any = Depends(require_admin())
-) -> list[dict[str, Any]]:
+async def admin_sessions(request: Request, _: Any = Depends(admin_user)) -> list[dict[str, Any]]:
     rt = _rt(request)
     rows = rt.store.list_sessions()
     labels: dict[int, str] = {}
@@ -506,7 +503,7 @@ async def admin_sessions(
 
 @admin.get("/events", summary="Recent usage events reported by work instances")
 async def admin_events(
-    request: Request, limit: int = 100, _: Any = Depends(require_admin())
+    request: Request, limit: int = 100, _: Any = Depends(admin_user)
 ) -> list[dict[str, Any]]:
     rt = _rt(request)
     events = rt.store.list_events(limit=max(1, min(limit, 500)))
@@ -527,7 +524,7 @@ async def admin_records(
     q: str = "",
     limit: int = 50,
     offset: int = 0,
-    viewer: Any = Depends(require_admin()),
+    viewer: Any = Depends(admin_user),
 ) -> list[dict[str, Any]]:
     rt = _rt(request)
     rt.maybe_purge_records()
@@ -547,7 +544,7 @@ async def admin_records(
 
 @admin.get("/records/{record_id:path}", summary="One work record (the view is logged)")
 async def admin_record(
-    record_id: str, request: Request, viewer: Any = Depends(require_admin())
+    record_id: str, request: Request, viewer: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     rec = rt.store.get_record(record_id)
@@ -562,7 +559,7 @@ async def admin_record(
 
 @admin.get("/record-views", summary="Who looked at work records")
 async def admin_record_views(
-    request: Request, limit: int = 100, _: Any = Depends(require_admin())
+    request: Request, limit: int = 100, _: Any = Depends(admin_user)
 ) -> list[dict[str, Any]]:
     rt = _rt(request)
     rows = rt.store.list_record_views(limit=max(1, min(limit, 500)))
@@ -574,7 +571,7 @@ async def admin_record_views(
 
 @admin.get("/consents", summary="Who confirmed the work-record notice, and which version")
 async def admin_consents(
-    request: Request, limit: int = 200, _: Any = Depends(require_admin())
+    request: Request, limit: int = 200, _: Any = Depends(admin_user)
 ) -> list[dict[str, Any]]:
     rt = _rt(request)
     rows = rt.store.list_consents(limit=max(1, min(limit, 1000)))
@@ -591,7 +588,7 @@ def _since(days: int) -> int:
 
 
 @admin.get("/analysis", summary="Analysis settings, models to pick from, recent runs")
-async def admin_analysis(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def admin_analysis(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     rt = _rt(request)
     an = rt.analyzer
     return {
@@ -608,7 +605,7 @@ async def admin_analysis(request: Request, _: Any = Depends(require_admin())) ->
 
 @admin.put("/analysis", summary="Change analysis settings")
 async def admin_put_analysis(
-    body: AnalysisSettings, request: Request, user: Any = Depends(require_admin())
+    body: AnalysisSettings, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     if body.enabled and not body.model:
@@ -618,7 +615,7 @@ async def admin_put_analysis(
 
 
 @admin.post("/analysis/run", summary="Analyse new work records now")
-async def admin_run_analysis(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def admin_run_analysis(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     started = _rt(request).analyzer.kick("manual")
     return {"started": started}
 
@@ -636,7 +633,7 @@ class KnowledgePatch(BaseModel):
 
 @admin.get("/knowledge", summary="Knowledge items found in work records")
 async def admin_knowledge(
-    request: Request, status: str = "", _: Any = Depends(require_admin())
+    request: Request, status: str = "", _: Any = Depends(admin_user)
 ) -> list[dict[str, Any]]:
     rt = _rt(request)
     rows = rt.analyzer.store.knowledge(status=status)
@@ -651,7 +648,7 @@ async def admin_knowledge(
 
 @admin.patch("/knowledge/{kid}", summary="Edit, approve or reject a knowledge item")
 async def admin_patch_knowledge(
-    kid: str, body: KnowledgePatch, request: Request, user: Any = Depends(require_admin())
+    kid: str, body: KnowledgePatch, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, bool]:
     fields = {k: v for k, v in body.model_dump().items() if v is not None}
     if not fields:
@@ -663,7 +660,7 @@ async def admin_patch_knowledge(
 
 
 @admin.get("/knowledge/export", summary="Approved knowledge as Markdown")
-async def admin_export_knowledge(request: Request, _: Any = Depends(require_admin())) -> Any:
+async def admin_export_knowledge(request: Request, _: Any = Depends(admin_user)) -> Any:
     from fastapi.responses import PlainTextResponse
 
     names = {"knowledge": "知识", "practice": "做法", "prompt": "提问方式", "template": "模板"}
@@ -778,7 +775,7 @@ def people_overview(
 
 @admin.get("/profiles", summary="Everyone's work at a glance")
 async def admin_profiles(
-    request: Request, days: int = 30, viewer: Any = Depends(require_admin())
+    request: Request, days: int = 30, viewer: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     out = people_overview(rt, days)
@@ -788,7 +785,7 @@ async def admin_profiles(
 
 @admin.get("/profiles/{user_id}", summary="One person's work profile (the view is logged)")
 async def admin_profile(
-    user_id: int, request: Request, days: int = 30, viewer: Any = Depends(require_admin())
+    user_id: int, request: Request, days: int = 30, viewer: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     rt.store.log_record_view(
@@ -879,7 +876,7 @@ async def device_catalog_bundle(kind: str, ref_id: str, request: Request) -> Any
 
 
 @admin.get("/catalog", summary="The company catalog and what can be added to it")
-async def admin_catalog(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def admin_catalog(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     rt = _rt(request)
     services = rt.server.services
     return {
@@ -914,7 +911,7 @@ async def admin_put_catalog(
     ref_id: str,
     body: CatalogEntry,
     request: Request,
-    user: Any = Depends(require_admin()),
+    user: Any = Depends(admin_user),
 ) -> dict[str, Any]:
     rt = _rt(request)
     if kind not in company_catalog.KINDS:
@@ -932,7 +929,7 @@ async def admin_put_catalog(
 
 @admin.delete("/catalog/{kind}/{ref_id}", summary="Stop publishing a catalog item")
 async def admin_delete_catalog(
-    kind: str, ref_id: str, request: Request, _: Any = Depends(require_admin())
+    kind: str, ref_id: str, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     rt.store.delete_catalog(kind, ref_id)

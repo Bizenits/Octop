@@ -12,8 +12,9 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from octop.api.common.public_base import resolve_public_base
-from octop.api.deps import current_user, require_admin
+from octop.api.deps import current_user
 
+from .access import admin_user
 from .auth import DeviceAuthError, authenticate_device, bearer
 from .company_knowledge import READ_TOOL, SEARCH_TOOL, KnowledgeSettings
 from .oauth import SCOPE, OAuthError, redirect_with
@@ -410,7 +411,7 @@ def _access_view(request: Request) -> dict[str, Any]:
 
 
 @admin.get("", summary="Who can search company knowledge, and from where")
-async def get_access(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def get_access(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     return _access_view(request)
 
 
@@ -420,7 +421,7 @@ async def knowledge_access_log(
     user_id: int | None = None,
     limit: int = 50,
     offset: int = 0,
-    user: Any = Depends(require_admin()),
+    user: Any = Depends(admin_user),
 ) -> dict[str, Any]:
     rt = _rt(request)
     lim, off = page(limit, offset)
@@ -432,7 +433,7 @@ async def knowledge_access_log(
 
 @admin.put("", summary="Open or close work-mode search and the MCP endpoint")
 async def put_access(
-    body: KnowledgeSettings, request: Request, user: Any = Depends(require_admin())
+    body: KnowledgeSettings, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     _rt(request).knowledge.save_settings(body, int(user.id))
     return _access_view(request)

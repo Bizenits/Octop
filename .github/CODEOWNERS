@@ -15,6 +15,8 @@
 /mindpool/ext/src/mindpool_ext/records_shape.py     @Bizenits
 /mindpool/ext/src/mindpool_ext/server/auth.py       @Bizenits
 /mindpool/ext/src/mindpool_ext/server/oauth.py      @Bizenits
+/mindpool/ext/src/mindpool_ext/server/access.py     @Bizenits
+/mindpool/ext/src/mindpool_ext/server/dlp.py        @Bizenits
 # Interface owner
 /mindpool/theme/                                    @Bizenits
 # Maintainer

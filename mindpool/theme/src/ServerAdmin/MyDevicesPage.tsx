@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { App, Button, Popconfirm, Table, Tag } from "antd";
 import dayjs from "dayjs";
 import AccessLog from "../Knowledge/AccessLog";
+import MyDlpPanel from "../Compliance/MyDlpPanel";
 import MyAppsPanel from "../Knowledge/MyAppsPanel";
 import PageShell from "@/layouts/PageShell";
 import { serverApi, type Device } from "../mindpool/api";
@@ -81,6 +82,7 @@ export default function MyDevicesPage() {
           },
         ]}
       />
+      <MyDlpPanel />
       <MyAppsPanel />
       <AccessLog scope="me" />
     </PageShell>

@@ -280,16 +280,6 @@ export interface Paged<T> {
   rows: T[];
 }
 
-/** One admin change; "…" stands for a text or secret that is not copied. */
-export interface AdminOperation {
-  id: string;
-  ts: number;
-  user_label: string;
-  action: string;
-  target: string;
-  changes: { field: string; before: unknown; after: unknown }[];
-}
-
 export interface KnowledgeUse {
   id: string;
   ts: number;
@@ -450,26 +440,6 @@ export interface RecordQuery {
   q?: string;
   limit?: number;
   offset?: number;
-}
-
-export interface RecordView {
-  id: string;
-  ts: number;
-  viewer_id: number;
-  viewer_label: string;
-  owner_id: number;
-  owner_label: string;
-  record_id: string;
-  action: string;
-}
-
-export interface ConsentRow {
-  id: string;
-  ts: number;
-  user_id: number;
-  user_label: string;
-  device_id: string;
-  version: number;
 }
 
 function query(q: RecordQuery): string {
@@ -698,10 +668,6 @@ export const serverApi = {
     request<DepartmentsView>("/mindpool/admin/departments/order", put({ group_ids })),
   saveCompanyQuota: (monthly_token_quota: number) =>
     request<DepartmentsView>("/mindpool/admin/company-quota", put({ monthly_token_quota })),
-  adminLog: (limit: number, offset: number, userId?: number) =>
-    request<Paged<AdminOperation> & { people: { id: number; label: string }[] }>(
-      `/mindpool/admin/admin-log?limit=${limit}&offset=${offset}${userId === undefined ? "" : `&user_id=${userId}`}`,
-    ),
   knowledgeLog: (scope: "admin" | "me", limit: number, offset: number) =>
     request<Paged<KnowledgeUse>>(
       `/mindpool/${scope === "admin" ? "admin/knowledge-access/log" : "me/knowledge-access"}?limit=${limit}&offset=${offset}`,
@@ -816,8 +782,6 @@ export const serverApi = {
   myRecord: (id: string) => request<WorkRecord>(`/mindpool/me/records/${enc(id)}`),
   records: (q: RecordQuery = {}) => request<WorkRecordRow[]>(`/mindpool/admin/records${query(q)}`),
   record: (id: string) => request<WorkRecord>(`/mindpool/admin/records/${enc(id)}`),
-  recordViews: () => request<RecordView[]>("/mindpool/admin/record-views"),
-  consents: () => request<ConsentRow[]>("/mindpool/admin/consents"),
   lookup: (code: string) => request<EnrollLookup>(`/mindpool/enroll/lookup?code=${enc(code)}`),
   decide: (user_code: string, approve: boolean) =>
     request<{ status: string; redirect?: string }>(

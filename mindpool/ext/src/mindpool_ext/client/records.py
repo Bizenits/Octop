@@ -19,6 +19,7 @@ from typing import Any
 
 from ..records_shape import FILE_CONTENT_CAP, Redactor, shape_record
 from ..settings import mindpool_dir
+from .memory_rules import MEMORY_TOOLS
 from .projects import Project, load_projects
 
 ROW_BATCH = 2000
@@ -337,6 +338,11 @@ def prepare(records: list[dict[str, Any]], bundle: dict[str, Any]) -> list[dict[
     level = str(bundle.get("record_level") or "metadata")
     out = []
     for rec in records:
+        if bundle.get("mode") == "personal":
+            # Personal memory stays on this computer, also when records are uploaded.
+            for t in rec.get("tools") or []:
+                if t.get("name") in MEMORY_TOOLS:
+                    t["args"] = t["result"] = ""
         redactor.record(rec)
         shaped = shape_record(rec, level)
         shaped["record_id"] = rec["record_id"]

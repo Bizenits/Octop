@@ -7,8 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from octop.api.deps import require_admin
-
+from .access import admin_user
 from .changes import note
 from .runtime import ServerRuntime
 
@@ -26,7 +25,7 @@ def _login_name(rt: ServerRuntime, user_id: int) -> str:
 
 
 @admin.get("", summary="People to choose from, and past deletions")
-async def privacy_overview(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def privacy_overview(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     rt = _rt(request)
     ids = {u.id for u in rt.server.services.user_repo.list(include_disabled=True)}
     ids |= {d.user_id for d in rt.store.list_devices() if d.user_id}
@@ -52,7 +51,7 @@ async def privacy_overview(request: Request, _: Any = Depends(require_admin())) 
 
 @admin.get("/{user_id}", summary="How much the server holds about one person")
 async def privacy_counts(
-    user_id: int, request: Request, _: Any = Depends(require_admin())
+    user_id: int, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, int]:
     return _rt(request).privacy.counts(user_id)
 
@@ -67,7 +66,7 @@ class EraseBody(BaseModel):
 
 @admin.post("/{user_id}/erase", summary="Delete one person's data; cannot be undone")
 async def privacy_erase(
-    user_id: int, body: EraseBody, request: Request, user: Any = Depends(require_admin())
+    user_id: int, body: EraseBody, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     if user_id <= 0 or body.confirm.strip() != _login_name(rt, user_id):

@@ -16,25 +16,52 @@ from pydantic import BaseModel, Field, field_validator
 
 from ..records_shape import RecordLevel
 
-DEFAULT_NOTICE = (
+_CHECK_WORK = (
+    "发给模型的内容会先经过公司的敏感内容检查：命中时可能被拦下、替换成占位符或只提醒你，"
+    "并记下规则、次数和前后几十个字供安全审计员复核，你可以申诉。每月会随机抽查一部分工作记录。"
+)
+_CHECK_PERSONAL = (
+    "发给公司模型的内容会先经过公司的敏感内容检查：命中时可能被拦下、替换成占位符或只提醒你，"
+    "个人模式只记下命中的规则和次数，不记内容，你可以申诉。"
+)
+
+_WORK_2 = (
     "工作模式会把你的工作过程记录到公司服务器：每次向 AI 提的问题、AI 的回答和思考过程、"
     "用到的工具，以及 AI 新建或修改的文件内容。上传前会在本机去掉密钥、密码、证件号和银行卡号。"
     "这些记录用于公司知识积累、经验沉淀和工作能力评估的参考；管理员和你部门的主管可以查看，每次查看都会留痕。"
     "你本人可以随时查看自己的记录。"
 )
+_PERSONAL_1 = (
+    "个人模式用公司账号连接公司服务器后，模型用量（时间、模型、用了多少）会上报公司，"
+    "公司模型按你的个人额度计量；经公司允许自带密钥的模型，用量同样上报。个人模式的对话和文件留在你自己的电脑上；"
+    "只有公司开启了个人模式过程回收时，才会按这里写明的范围上传，开启前会再请你确认。"
+)
+
+DEFAULT_NOTICE = _WORK_2 + _CHECK_WORK
+DEFAULT_PERSONAL_NOTICE = _PERSONAL_1 + _CHECK_PERSONAL
 
 # Default texts of earlier versions, saved as is by servers that kept them.
 OLD_DEFAULT_NOTICES = (
     "工作模式会把你的工作过程记录到公司服务器：每次向 AI 提的问题、AI 的回答和思考过程、"
     "用到的工具，以及 AI 新建或修改的文件内容。上传前会在本机去掉密钥、密码、证件号和银行卡号。"
     "这些记录用于公司知识积累、经验沉淀和工作能力评估的参考，你本人可以随时查看自己的记录。",
+    _WORK_2,
 )
 
-DEFAULT_PERSONAL_NOTICE = (
-    "个人模式用公司账号连接公司服务器后，模型用量（时间、模型、用了多少）会上报公司，"
-    "公司模型按你的个人额度计量；经公司允许自带密钥的模型，用量同样上报。个人模式的对话和文件留在你自己的电脑上；"
-    "只有公司开启了个人模式过程回收时，才会按这里写明的范围上传，开启前会再请你确认。"
-)
+
+def with_check_notice(text: str, mode: str) -> str:
+    """A saved notice with the content check in it; the company's own wording stays."""
+    if mode == "personal":
+        default, extra = DEFAULT_PERSONAL_NOTICE, _CHECK_PERSONAL
+    else:
+        default, extra = DEFAULT_NOTICE, _CHECK_WORK
+    if text in (_PERSONAL_1, *OLD_DEFAULT_NOTICES):
+        return default
+    if extra in text:
+        return text
+    # The policy keeps at most 4000 characters.
+    return f"{text[: 4000 - len(extra) - 1]}\n{extra}" if text else default
+
 
 # Fields copied from a server model entry into the bundle, so the work instance
 # shows the same context window and capabilities.

@@ -148,7 +148,10 @@ async def _chat(request: Request):  # type: ignore[no-untyped-def]
     tools = [
         t.get("function", {}).get("name") for t in body.get("tools") or [] if isinstance(t, dict)
     ]
-    SEEN.append({"model": body.get("model"), "stream": body.get("stream"), "tools": tools})
+    text = json.dumps(body.get("messages"), ensure_ascii=False)[-600:]
+    SEEN.append(
+        {"model": body.get("model"), "stream": body.get("stream"), "tools": tools, "text": text}
+    )
     analysis = _analysis(body)
     if analysis is not None:
         usage = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}

@@ -38,6 +38,8 @@ def rt(tmp_path, monkeypatch):
     r.departments.store.ensure_schema()
     r.analyzer.store.ensure_schema()
     r.twins.ensure_schema()
+    r.dlp.ensure_schema()
+    r.dlp.seed()
     r.analyzer.save_settings(AnalysisSettings(provider="p", model="m"), 9)
     r.twins.save_settings(TwinSettings(enabled=True), 9)
     asked = []

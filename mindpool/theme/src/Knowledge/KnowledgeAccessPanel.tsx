@@ -3,7 +3,6 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Form, Spin, Switch, Typography } from "antd";
 import { serverApi, type KnowledgeAccess } from "../mindpool/api";
-import AccessLog from "./AccessLog";
 import "../i18n";
 
 export default function KnowledgeAccessPanel() {
@@ -45,7 +44,6 @@ export default function KnowledgeAccessPanel() {
           </Form.Item>
         ) : null}
       </Form>
-      <AccessLog scope="admin" />
     </>
   );
 }

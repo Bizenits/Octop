@@ -32,7 +32,7 @@
 | --- | --- | --- |
 | `mindpool/ext/src/mindpool_ext/server/` | 服务端：存储、策略、网关、记录、分析、目录、版本 | 服务端负责人 |
 | `mindpool/ext/src/mindpool_ext/client/` | 员工电脑：入网、同步、中继、记录整理、项目 | 客户端负责人 |
-| `mindpool/ext/src/mindpool_ext/records_shape.py`、脱敏规则、鉴权 | 安全相关 | 维护者 + 安全复核 |
+| `mindpool/ext/src/mindpool_ext/records_shape.py`、脱敏规则、`server/dlp.py`、`server/access.py`、鉴权 | 安全相关 | 维护者 + 安全复核 |
 | `mindpool/theme/` | 界面 | 界面负责人 |
 | `mindpool/desktop/`、`.github/workflows/mindpool-*.yml` | 桌面端和打包 | 维护者 |
 | `mindpool/brand/` | 品牌 | 产品负责人 |

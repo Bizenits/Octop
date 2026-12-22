@@ -62,6 +62,10 @@ def rt(tmp_path):
     rt.alerts.ensure_schema()
     rt.admin_log.ensure_schema()
     rt.knowledge_log.ensure_schema()
+    rt.privacy.ensure_schema()
+    rt.dlp.ensure_schema()
+    rt.dlp.seed()
+    rt.spot_checks.ensure_schema()
     return rt
 
 

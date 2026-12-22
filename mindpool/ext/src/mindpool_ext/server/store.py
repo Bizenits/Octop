@@ -483,7 +483,8 @@ class MindpoolStore:
                     "updated_by = ? WHERE name = ?",
                     (json.dumps(body), version, ts, user_id, name),
                 )
-        note_changes({**setting_defaults(name), **(old or {})}, body)
+        if name != "duties_proposal":  # access.py notes what is proposed
+            note_changes({**setting_defaults(name), **(old or {})}, body)
         return version
 
     # ── Work sessions and call tickets ────────────────────────────────────

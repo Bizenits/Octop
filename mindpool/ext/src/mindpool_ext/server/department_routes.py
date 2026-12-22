@@ -7,9 +7,10 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from octop.api.deps import current_user, require_admin
+from octop.api.deps import current_user
 from octop.infra.errors import ErrorCode, OctopError
 
+from .access import admin_user
 from .alerts import AlertSettings, send_robot
 from .changes import note
 from .departments import CompanyQuota, Department, DepartmentConfig
@@ -57,13 +58,13 @@ def _departments_view(rt: ServerRuntime) -> dict[str, Any]:
 
 
 @admin.get("/departments", summary="Departments (user groups) with their own settings")
-async def admin_departments(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def admin_departments(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     return _departments_view(_rt(request))
 
 
 @admin.put("/company-quota", summary="Change the company's total monthly quota")
 async def admin_put_company_quota(
-    body: CompanyQuota, request: Request, user: Any = Depends(require_admin())
+    body: CompanyQuota, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     rt.store.put_policy(body.model_dump(), int(user.id), name="company")
@@ -76,7 +77,7 @@ async def admin_operations(
     user_id: int | None = None,
     limit: int = 50,
     offset: int = 0,
-    _: Any = Depends(require_admin()),
+    _: Any = Depends(admin_user),
 ) -> dict[str, Any]:
     lim, off = page(limit, offset)
     return _rt(request).admin_log.list(lim, off, user_id)
@@ -90,7 +91,7 @@ class OrderBody(BaseModel):
 
 @admin.put("/departments/order", summary="Which department wins for people in several")
 async def admin_department_order(
-    body: OrderBody, request: Request, user: Any = Depends(require_admin())
+    body: OrderBody, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     known = {d.group_id for d in rt.departments.all()}
@@ -113,7 +114,7 @@ async def admin_put_department(
     group_id: str,
     body: DepartmentConfig,
     request: Request,
-    user: Any = Depends(require_admin()),
+    user: Any = Depends(admin_user),
 ) -> dict[str, Any]:
     rt = _rt(request)
     before = rt.departments.all()
@@ -126,14 +127,14 @@ async def admin_put_department(
 
 
 @admin.get("/alerts", summary="Quota alerts and where they are sent")
-async def admin_alerts(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def admin_alerts(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     rt = _rt(request)
     return {"settings": rt.alerts.public_settings(), "alerts": rt.alerts.list()}
 
 
 @admin.put("/alerts", summary="Change where quota alerts are sent")
 async def admin_put_alerts(
-    body: AlertSettings, request: Request, user: Any = Depends(require_admin())
+    body: AlertSettings, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     try:
@@ -145,7 +146,7 @@ async def admin_put_alerts(
 
 @admin.post("/alerts/robots/{robot_id}/test", summary="Send a test message to a chat robot")
 async def admin_test_robot(
-    robot_id: str, request: Request, _: Any = Depends(require_admin())
+    robot_id: str, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     robot = next((r for r in rt.alerts.settings().robots if r.id == robot_id), None)
@@ -170,6 +171,7 @@ async def my_pages(request: Request, user: Any = Depends(current_user)) -> dict[
     return {
         "team": bool(rt.departments.managed_by(int(user.id))),
         "twin": rt.twins.settings().enabled,
+        "admin": bool(rt.access.of(rt.access.account(user))),
     }
 
 

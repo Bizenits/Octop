@@ -88,6 +88,7 @@ class MindpoolExtension:
         role = self.settings.role
         if role == "server":
             from .server import (
+                compliance_routes,
                 department_routes,
                 gateway,
                 mcp_routes,
@@ -96,15 +97,19 @@ class MindpoolExtension:
                 routes,
                 twin_routes,
             )
+            from .server.access import install_access
             from .server.admin_log import install_admin_log
 
             app.state.mindpool_server = self._server_rt
+            install_access(app, self._server_rt)
             install_admin_log(app, self._server_rt)
             app.include_router(routes.router)
             app.include_router(routes.admin)
             app.include_router(department_routes.admin)
             app.include_router(department_routes.team)
             app.include_router(privacy_routes.admin)
+            app.include_router(compliance_routes.mine)
+            app.include_router(compliance_routes.admin)
             app.include_router(mcp_routes.public)
             app.include_router(mcp_routes.router)
             app.include_router(mcp_routes.admin)

@@ -38,11 +38,14 @@ ADMIN_PREFIX = "/api/mindpool/admin"
 
 def setting_defaults(name: str) -> dict[str, Any]:
     """What a settings page shows before it is first saved."""
+    from .access import DutySettings, MfaSettings
     from .alerts import AlertSettings
     from .analysis import AnalysisSettings
     from .company_knowledge import KnowledgeSettings
     from .departments import CompanyQuota
+    from .dlp import DlpSettings
     from .policy import PersonalPolicy, WorkPolicy
+    from .spotcheck import SpotCheckSettings
     from .twins import TwinSettings
 
     models: dict[str, Any] = {
@@ -53,7 +56,12 @@ def setting_defaults(name: str) -> dict[str, Any]:
         "knowledge": KnowledgeSettings,
         "twins": TwinSettings,
         "company": CompanyQuota,
+        "spotcheck": SpotCheckSettings,
+        "duties": DutySettings,
+        "admin_mfa": MfaSettings,
     }
+    if name == "dlp":  # cannot be empty while on; saved when the server first starts
+        return DlpSettings.model_construct().model_dump()
     defaults: dict[str, Any] = models[name]().model_dump()
     return defaults
 
@@ -108,20 +116,17 @@ class AdminLog:
         }
 
     def _view(self, row: dict[str, Any], labels: _Labels) -> dict[str, Any]:
-        changes = json.loads(row["changes"])
-        for c in changes:
-            if c["field"].rsplit(".", 1)[-1] in PEOPLE:
-                c["before"], c["after"] = labels.people(c["before"]), labels.people(c["after"])
-            elif c["field"].rsplit(".", 1)[-1] in GROUPS:
-                c["before"], c["after"] = labels.groups(c["before"]), labels.groups(c["after"])
         return {
             "id": row["id"],
             "ts": int(row["ts"]),
             "user_label": labels.user(int(row["user_id"])),
             "action": row["action"],
             "target": labels.target(json.loads(row["target"])),
-            "changes": changes,
+            "changes": labels.changes(json.loads(row["changes"])),
         }
+
+    def labels(self) -> _Labels:
+        return _Labels(self._rt)
 
 
 class _Labels:
@@ -150,6 +155,15 @@ class _Labels:
     def groups(self, value: Any) -> Any:
         return [self.group(str(v)) for v in value] if isinstance(value, list) else value
 
+    def changes(self, found: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        for c in found:
+            name = c["field"].rsplit(".", 1)[-1]
+            if name in PEOPLE:
+                c["before"], c["after"] = self.people(c["before"]), self.people(c["after"])
+            elif name in GROUPS:
+                c["before"], c["after"] = self.groups(c["before"]), self.groups(c["after"])
+        return found
+
     def target(self, params: dict[str, Any]) -> str:
         out = []
         for key, value in params.items():
@@ -160,6 +174,14 @@ class _Labels:
             elif key == "kid":
                 titles = self._rt.knowledge_log.titles({str(value)})
                 out.append(titles.get(str(value), str(value)))
+            elif key == "event_id":
+                event = self._rt.dlp.get(str(value))
+                out.append(f"{event['user_label']} · {event['rule_name']}" if event else str(value))
+            elif key == "check_id":
+                check = self._rt.spot_checks.get(str(value))
+                out.append(check["month"] if check else str(value))
+            elif key == "item_id":
+                continue  # the month says enough
             elif key == "device_id":
                 device = self._rt.store.get_device(str(value))
                 name = f"{self.user(device.user_id)} · {device.name}" if device else str(value)

@@ -132,7 +132,7 @@ export function mindpoolNavItems(
       ...(pages.twin ? [twinNavItem] : []),
       ...(pages.team ? [teamNavItem] : []),
       devicesNavItem,
-      ...(user?.role === "admin" ? [adminNavItem] : []),
+      ...(user?.role === "admin" || pages.admin ? [adminNavItem] : []),
     ];
   }
   return [...mode, workbenchNavItem];

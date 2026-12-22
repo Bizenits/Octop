@@ -7,8 +7,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from octop.api.deps import current_user, require_admin
+from octop.api.deps import current_user
 
+from .access import admin_user
 from .changes import note_changes
 from .runtime import ServerRuntime
 from .twins import Kind, TwinError, TwinItem, TwinSettings, shareable
@@ -192,13 +193,13 @@ def _admin_view(rt: ServerRuntime) -> dict[str, Any]:
 
 
 @admin.get("", summary="Digital twins: settings and who has one")
-async def admin_twins(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def admin_twins(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     return _admin_view(_rt(request))
 
 
 @admin.put("/settings", summary="Let employees build a digital twin")
 async def admin_twin_settings(
-    body: TwinSettings, request: Request, user: Any = Depends(require_admin())
+    body: TwinSettings, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     rt.twins.save_settings(body, int(user.id))
@@ -207,7 +208,7 @@ async def admin_twin_settings(
 
 @admin.get("/{user_id}", summary="What a twin would share or hand over; logged")
 async def admin_twin(
-    user_id: int, request: Request, user: Any = Depends(require_admin())
+    user_id: int, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     """Personal habits are never part of this, and an employee's twin that is
     neither offered for sharing nor frozen stays closed to admins."""
@@ -238,7 +239,7 @@ class ShareDecision(BaseModel):
 
 @admin.post("/{user_id}/share", summary="Approve or decline a sharing request")
 async def admin_share_twin(
-    user_id: int, body: ShareDecision, request: Request, _: Any = Depends(require_admin())
+    user_id: int, body: ShareDecision, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     try:
@@ -256,7 +257,7 @@ class Handover(BaseModel):
 
 @admin.post("/{user_id}/handover", summary="Freeze a leaver's twin and give it to a successor")
 async def admin_hand_over_twin(
-    user_id: int, body: Handover, request: Request, _: Any = Depends(require_admin())
+    user_id: int, body: Handover, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     rt = _rt(request)
     try:

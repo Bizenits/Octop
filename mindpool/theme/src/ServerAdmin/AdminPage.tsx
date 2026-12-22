@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Alert,
   App,
   Button,
   Form,
@@ -16,7 +17,12 @@ import {
 } from "antd";
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
-import OperationsPanel from "./OperationsPanel";
+import AccessTab from "../Compliance/AccessTab";
+import AuditTab from "../Compliance/AuditTab";
+import DlpEventsPanel from "../Compliance/DlpEventsPanel";
+import DlpRulesPanel from "../Compliance/DlpRulesPanel";
+import SpotChecksTab from "../Compliance/SpotChecksTab";
+import { complianceApi, type Duty, type MyAccess } from "../Compliance/api";
 import RecordsView from "../WorkRecords/RecordsView";
 import ReleasesTab from "../Releases/ReleasesTab";
 import InsightsTab from "../Insights/InsightsTab";
@@ -29,8 +35,6 @@ import TwinsTab from "../Twin/TwinsTab";
 import { WorkRulesFields, workRulesFromForm, workRulesToForm } from "../Departments/WorkRules";
 import {
   serverApi,
-  type ConsentRow,
-  type RecordView,
   type Device,
   type PolicyView,
   type SessionRow,
@@ -57,27 +61,27 @@ export default function AdminPage() {
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [days, setDays] = useState(7);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [views, setViews] = useState<RecordView[]>([]);
-  const [consents, setConsents] = useState<ConsentRow[]>([]);
+  const [access, setAccess] = useState<MyAccess | null>(null);
   const [saving, setSaving] = useState(false);
   const [form] = Form.useForm();
 
   const load = useCallback(async () => {
     try {
-      const [d, p, u, s, v, c] = await Promise.all([
+      const mine = await complianceApi.me();
+      setAccess(mine);
+      if (mine.needs_mfa || !mine.duties.length) return;
+      const may = (...duties: Duty[]) => duties.some((d) => mine.duties.includes(d));
+      const [d, u, s, p] = await Promise.all([
         serverApi.devices(),
-        serverApi.policy(),
         serverApi.usage(days),
-        serverApi.sessions(),
-        serverApi.recordViews(),
-        serverApi.consents(),
+        may("system", "audit") ? serverApi.sessions() : [],
+        may("system") ? serverApi.policy() : null,
       ]);
       setDevices(d);
-      setPolicy(p);
       setUsage(u.rows);
       setSessions(s);
-      setViews(v);
-      setConsents(c);
+      setPolicy(p);
+      if (!p) return;
       form.setFieldsValue({
         ...p.policy,
         models: p.policy.models.map(modelKey),
@@ -298,70 +302,63 @@ export default function AdminPage() {
     new Map(devices.map((d) => [d.user_id, d.user_label ?? `#${d.user_id}`])).entries(),
   ).map(([id, label]) => ({ id, label }));
 
-  const auditTab = (
-    <>
-      <OperationsPanel />
-      <h4 style={{ marginTop: 24 }}>{t("mindpool.admin.viewsTitle")}</h4>
-      <Table<RecordView>
-        rowKey="id"
-        size="small"
-        dataSource={views}
-        pagination={{ pageSize: 20 }}
-        columns={[
-          { title: t("mindpool.records.time"), dataIndex: "ts", render: ts },
-          { title: t("mindpool.admin.viewer"), dataIndex: "viewer_label" },
-          {
-            title: t("mindpool.admin.whose"),
-            dataIndex: "owner_label",
-            render: (v: string) => v || t("mindpool.records.allPeople"),
-          },
-          {
-            title: t("mindpool.admin.action"),
-            dataIndex: "action",
-            render: (v: string) => t(`mindpool.admin.viewAction.${v}`, { defaultValue: v }),
-          },
-        ]}
-      />
-      <h4 style={{ marginTop: 24 }}>{t("mindpool.admin.consentsTitle")}</h4>
-      <Table<ConsentRow>
-        rowKey="id"
-        size="small"
-        dataSource={consents}
-        pagination={{ pageSize: 20 }}
-        columns={[
-          { title: t("mindpool.records.time"), dataIndex: "ts", render: ts },
-          { title: t("mindpool.admin.user"), dataIndex: "user_label" },
-          { title: t("mindpool.admin.noticeVersion"), dataIndex: "version" },
-        ]}
-      />
-    </>
-  );
+  if (!access) return null;
+  const may = (...duties: Duty[]) => duties.some((d) => access.duties.includes(d));
+  const all: { key: string; label: string; for: Duty[]; children: React.ReactNode }[] = [
+    { key: "devices", label: t("mindpool.admin.tabs.devices"), for: ["system", "audit", "business"], children: devicesTab },
+    { key: "policy", label: t("mindpool.admin.tabs.policy"), for: ["system"], children: policyTab },
+    { key: "personal", label: t("mindpool.admin.tabs.personal"), for: ["system"], children: <PersonalPolicyTab /> },
+    { key: "departments", label: t("mindpool.dept.tab"), for: ["business"], children: <DepartmentsTab /> },
+    { key: "alerts", label: t("mindpool.dept.alertsTab"), for: ["business"], children: <AlertsTab /> },
+    { key: "usage", label: t("mindpool.admin.tabs.usage"), for: ["system", "audit", "business"], children: usageTab },
+    { key: "sessions", label: t("mindpool.admin.tabs.sessions"), for: ["system", "audit"], children: sessionsTab },
+    {
+      key: "records",
+      label: t("mindpool.admin.tabs.records"),
+      for: ["audit"],
+      children: <RecordsView scope="admin" users={people} />,
+    },
+    { key: "insights", label: t("mindpool.admin.tabs.insights"), for: ["business"], children: <InsightsTab /> },
+    { key: "catalog", label: t("mindpool.admin.tabs.catalog"), for: ["business"], children: <CatalogTab /> },
+    { key: "twins", label: t("mindpool.twin.tab"), for: ["business"], children: <TwinsTab /> },
+    {
+      key: "dlp",
+      label: t("mindpool.compliance.tabs.dlp"),
+      for: ["system", "audit"],
+      children: (
+        <>
+          <DlpRulesPanel readOnly={!may("system")} />
+          {may("audit") ? <DlpEventsPanel users={people} /> : null}
+        </>
+      ),
+    },
+    { key: "audit", label: t("mindpool.compliance.tabs.audit"), for: ["audit"], children: <AuditTab /> },
+    { key: "spot", label: t("mindpool.compliance.tabs.spot"), for: ["audit"], children: <SpotChecksTab /> },
+    { key: "privacy", label: t("mindpool.privacy.tab"), for: ["system"], children: <PrivacyTab /> },
+    { key: "releases", label: t("mindpool.admin.tabs.releases"), for: ["system"], children: <ReleasesTab /> },
+    {
+      key: "access",
+      label: t("mindpool.compliance.tabs.access"),
+      for: ["system", "audit", "business"],
+      children: <AccessTab />,
+    },
+  ];
 
   return (
     <PageShell title={t("mindpool.admin.title")} subtitle={t("mindpool.admin.subtitle")}>
-      <Tabs
-        destroyInactiveTabPane
-        items={[
-          { key: "devices", label: t("mindpool.admin.tabs.devices"), children: devicesTab },
-          { key: "policy", label: t("mindpool.admin.tabs.policy"), children: policyTab },
-          { key: "personal", label: t("mindpool.admin.tabs.personal"), children: <PersonalPolicyTab /> },
-          { key: "departments", label: t("mindpool.dept.tab"), children: <DepartmentsTab /> },
-          { key: "alerts", label: t("mindpool.dept.alertsTab"), children: <AlertsTab /> },
-          { key: "usage", label: t("mindpool.admin.tabs.usage"), children: usageTab },
-          { key: "sessions", label: t("mindpool.admin.tabs.sessions"), children: sessionsTab },
-          {
-            key: "records",
-            label: t("mindpool.admin.tabs.records"),
-            children: <RecordsView scope="admin" users={people} />,
-          },
-          { key: "insights", label: t("mindpool.admin.tabs.insights"), children: <InsightsTab /> },
-          { key: "catalog", label: t("mindpool.admin.tabs.catalog"), children: <CatalogTab /> },
-          { key: "audit", label: t("mindpool.admin.tabs.audit"), children: auditTab },
-          { key: "twins", label: t("mindpool.twin.tab"), children: <TwinsTab /> },
-          { key: "privacy", label: t("mindpool.privacy.tab"), children: <PrivacyTab /> },
-          { key: "releases", label: t("mindpool.admin.tabs.releases"), children: <ReleasesTab /> },
-        ]}
-      />
+      {access.needs_mfa ? (
+        <Alert type="warning" showIcon message={t("mindpool.compliance.mfa.needed")} description={t("mindpool.compliance.mfa.how")} />
+      ) : access.duties.length ? (
+        <Tabs
+          destroyInactiveTabPane
+          items={all.filter((tab) => may(...tab.for)).map(({ key, label, children }) => ({ key, label, children }))}
+          tabBarExtraContent={
+            access.separated ? access.duties.map((d) => <Tag key={d}>{t(`mindpool.compliance.duty.${d}`)}</Tag>) : null
+          }
+        />
+      ) : (
+        <Alert type="info" showIcon message={t("mindpool.compliance.access.none")} />
+      )}
     </PageShell>
   );
 }

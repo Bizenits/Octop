@@ -5,7 +5,7 @@ description = "Mindpool work mode for Octop: device enrollment, policy bundles, 
 requires-python = ">=3.12"
 # Installed into the same environment as Octop (~/.octop/venv); not pinned
 # here so the extension follows whatever Octop build is installed.
-dependencies = ["httpx>=0.27"]
+dependencies = ["httpx>=0.27", "regex>=2024.5"]
 
 [project.entry-points."octop.extensions"]
 mindpool = "mindpool_ext.extension:extension"
@@ -24,3 +24,4 @@ extend = "../../pyproject.toml"
 # FastAPI dependencies are declared as argument defaults.
 "src/mindpool_ext/**/*routes.py" = ["B008"]
 "src/mindpool_ext/server/releases.py" = ["B008"]
+"src/mindpool_ext/server/access.py" = ["B008"]

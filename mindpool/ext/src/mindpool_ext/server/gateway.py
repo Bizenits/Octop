@@ -7,6 +7,7 @@ daily token quota is enforced before the call is forwarded.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -18,6 +19,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from .auth import DeviceAuthError, authenticate_device
+from .dlp import notice_header, refusal
 from .policy import AUTO_MODEL, pick_auto, resolve_routes
 from .runtime import ServerRuntime
 from .store import Device
@@ -28,6 +30,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/mindpool/gw/v1", tags=["mindpool"])
 
 TICKET_HEADER = "X-Mindpool-Ticket"
+DLP_HEADER = "X-Mindpool-Dlp"
 
 
 def _error(status: int, message: str, code: str) -> JSONResponse:
@@ -117,6 +120,29 @@ async def chat_completions(request: Request) -> Response:
     if provider is None or not provider.api_key:
         return _error(503, "upstream provider is not configured", "upstream_missing")
 
+    notices: dict[str, str] = {}
+    try:
+        checked = await asyncio.to_thread(
+            rt.dlp.check_call,
+            body,
+            session_id=str(session.get("session_id") or ""),
+            device_id=auth.device.device_id,
+        )
+        if checked is not None and checked.hits:
+            fresh = await asyncio.to_thread(rt.dlp.record, checked, auth.device, session)
+            if fresh:
+                notices[DLP_HEADER] = notice_header(fresh)
+    except Exception:
+        # Nothing goes to a model unchecked, or without the event being kept.
+        logger.exception("mindpool gateway: content check failed")
+        return _error(
+            400, "公司的敏感内容检查暂时不能用，内容没有发给模型，请联系管理员", "dlp_unavailable"
+        )
+    if checked is not None:
+        if blocked := checked.at("block"):
+            return _error(400, refusal(blocked), "dlp_blocked")
+        body = checked.body
+
     url, headers = chat_endpoint(provider, route["model"])
     upstream_body = dict(body)
     upstream_body["model"] = route["model"]
@@ -144,7 +170,7 @@ async def chat_completions(request: Request) -> Response:
             if resp.status_code < 400:
                 payload["model"] = requested
         meter.finish("ok" if resp.status_code < 400 else f"http_{resp.status_code}")
-        return JSONResponse(status_code=resp.status_code, content=payload)
+        return JSONResponse(status_code=resp.status_code, content=payload, headers=notices)
 
     req = client.build_request("POST", url, json=upstream_body, headers=headers)
     try:
@@ -165,7 +191,7 @@ async def chat_completions(request: Request) -> Response:
     return StreamingResponse(
         _relay_sse(upstream, meter, requested),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache"},
+        headers={"Cache-Control": "no-cache", **notices},
     )
 
 

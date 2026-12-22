@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import uuid
 
 from mindpool_ext.client import projects
 
@@ -42,3 +43,29 @@ def test_calls_the_extension_wraps_are_where_it_expects_them():
     assert list(inspect.signature(knowledge.build_knowledge_tools).parameters)[0] == "services"
     # Both ways to run an expert prepare the request through the wrapped call.
     assert source.count("self._prepare_stream_request(agent_id, request)") == 2
+
+
+def test_memory_and_sign_in_calls_batch_11_wraps():
+    from octop_memory.service import MemoryService
+
+    from octop.api.middleware import jwt_auth
+    from octop.infra.auth.mfa import MfaService
+
+    # Extraction can stop at candidates, and the turn's own hook goes through it.
+    assert "promote" in inspect.signature(MemoryService.extract).parameters
+    # Looked up at call time, so an administrator without the second step is one nowhere.
+    assert list(inspect.signature(jwt_auth.authenticate_request).parameters) == [
+        "request",
+        "server",
+    ]
+    assert "authenticate_request(request, " in inspect.getsource(jwt_auth.install)
+    assert callable(MfaService.has_verified_factor)
+
+
+def test_calls_outside_a_conversation_are_background():
+    from mindpool_ext.client.relay import _conversation
+    from octop_harness.llm import session_header
+
+    assert "return uuid.uuid4().hex" in inspect.getsource(session_header)
+    assert _conversation(uuid.uuid4().hex) == ""
+    assert _conversation("thr_01MAEWVKWP638ZC5BWX94WZK6B") == "thr_01MAEWVKWP638ZC5BWX94WZK6B"

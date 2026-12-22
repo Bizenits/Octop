@@ -10,6 +10,7 @@ import pytest
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from mindpool_ext.server import (
+    compliance_routes,
     department_routes,
     mcp_routes,
     privacy_routes,
@@ -93,7 +94,15 @@ def test_every_successful_change_is_logged_with_what_changed(client, rt):  # noq
 def test_every_admin_change_has_a_name_on_the_page():
     names = set(re.findall(r'"((?:PUT|POST|PATCH|DELETE) [^"]*)":', STRINGS.read_text("utf-8")))
     missing = set()
-    for module in (routes, department_routes, privacy_routes, mcp_routes, twin_routes, releases):
+    for module in (
+        routes,
+        department_routes,
+        privacy_routes,
+        mcp_routes,
+        twin_routes,
+        releases,
+        compliance_routes,
+    ):
         for route in module.admin.routes:
             for method in route.methods - {"GET", "HEAD"}:
                 missing.add(f"{method} {route.path.removeprefix(ADMIN_PREFIX)}")
@@ -110,7 +119,19 @@ def test_every_setting_has_a_name_on_the_page():
     block = re.search(r"    fields: \{\n(.*?)\n    \}", STRINGS.read_text("utf-8"), re.S)
     names = set(re.findall(r"^\s+(\w+):", block.group(1), re.M))
     used = set(fields(DepartmentConfig().model_dump()))
-    for name in ("default", "personal", "alerts", "analysis", "knowledge", "twins", "company"):
+    for name in (
+        "default",
+        "personal",
+        "alerts",
+        "analysis",
+        "knowledge",
+        "twins",
+        "company",
+        "dlp",
+        "spotcheck",
+        "duties",
+        "admin_mfa",
+    ):
         used |= set(fields(setting_defaults(name)))
     assert used - names == set()
 

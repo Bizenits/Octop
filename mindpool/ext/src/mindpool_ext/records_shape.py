@@ -122,7 +122,7 @@ _BUILTIN_PATTERNS: tuple[tuple[str, str], ...] = (
 _CARD = re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")
 
 
-def _luhn(digits: str) -> bool:
+def luhn(digits: str) -> bool:
     total = 0
     for i, ch in enumerate(reversed(digits)):
         n = int(ch)
@@ -161,7 +161,7 @@ class Redactor:
 
         def card(m: re.Match[str]) -> str:
             digits = re.sub(r"\D", "", m.group(0))
-            if 13 <= len(digits) <= 19 and _luhn(digits):
+            if 13 <= len(digits) <= 19 and luhn(digits):
                 self.count += 1
                 return "[已脱敏:card]"
             return m.group(0)

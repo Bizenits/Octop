@@ -19,6 +19,8 @@ from .. import catalog as company_catalog
 from ..settings import load_settings, mode_label
 from .company_rules import CompanyRules
 from .company_tools import CompanyTools
+from .dlp_notices import DlpNotices
+from .memory_rules import ask_before_saving, install_memory_confirmation, with_save_approval
 from .projects import install_project_limits, load_projects
 from .records import RecordQueue, TurnReader, prepare
 from .state import ClientState, load_state, public_view, save_state
@@ -32,6 +34,7 @@ CLIENT_VERSION_HEADER = "X-Mindpool-Client-Version"
 SESSION_HEADER = "X-Mindpool-Session"
 TICKET_HEADER = "X-Mindpool-Ticket"
 RELAY_PATH = "/api/mindpool/client/relay/v1"
+BACKGROUND = "background"
 TICKET_MARGIN = 600
 USAGE_BATCH = 200
 TELEMETRY_INTERVAL = 60
@@ -71,6 +74,7 @@ class ClientRuntime:
         self._reader: TurnReader | None = None
         self.rules = CompanyRules(self)
         self.tools = CompanyTools(self)
+        self.dlp_notices = DlpNotices()
 
     # ── lifecycle ─────────────────────────────────────────────────────────
 
@@ -88,6 +92,8 @@ class ClientRuntime:
         self.rules.install()
         self.tools.install()
         install_project_limits()
+        install_memory_confirmation()
+        ask_before_saving(self.server)
         await self._repair_projects()
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(20.0, connect=10.0),
@@ -396,7 +402,8 @@ class ClientRuntime:
         registry = runtime.agent_registry
         policy = registry.security.load().to_dict()
         hitl = dict(policy.get("hitl") or {})
-        wanted = {"enabled": bool(tools), "tools": tools}
+        wanted = with_save_approval({"enabled": bool(tools), "tools": tools})
+        wanted = {k: wanted[k] for k in ("enabled", "tools")}
         if all(hitl.get(k) == v for k, v in wanted.items()):
             return
         hitl.update(wanted)
@@ -431,11 +438,15 @@ class ClientRuntime:
     async def ticket_for(self, conversation_id: str, *, renew: bool = False) -> str:
         """Call ticket for a conversation, registering it with the server first if needed."""
         assert self._http is not None
-        key = conversation_id or "unscoped"
+        key = conversation_id or BACKGROUND
         cached = self.state.sessions.get(key)
+        # Titles and memory notes share one session; its name tells the server so.
+        prefix = "" if conversation_id else f"{BACKGROUND}-"
         if cached and not renew and int(cached.get("expires_at", 0)) - TICKET_MARGIN > _now():
             return str(cached["ticket"])
-        session_id = str(cached["session_id"]) if cached else uuid.uuid4().hex
+        session_id = str(cached["session_id"]) if cached else ""
+        if not session_id or not session_id.startswith(prefix):
+            session_id = prefix + uuid.uuid4().hex
         alias = self.project_alias_for_thread(conversation_id)
         resp = await self._http.post(
             f"{self.server_url}/api/mindpool/device/sessions",

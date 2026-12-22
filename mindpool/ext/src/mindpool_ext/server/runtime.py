@@ -10,14 +10,18 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from fastapi import Request
 
+from .access import Access
 from .admin_log import AdminLog
 from .alerts import Alerts
+from .audit import Audit
 from .company_knowledge import CompanyKnowledge
 from .departments import CompanyQuota, Department, Departments, effective_policy
+from .dlp import Dlp
 from .knowledge_log import KnowledgeLog
 from .oauth import OAuthStore
-from .policy import PersonalPolicy, WorkPolicy
+from .policy import PersonalPolicy, WorkPolicy, with_check_notice
 from .privacy import PrivacyStore
+from .spotcheck import SpotChecks
 from .store import MindpoolStore
 from .twins import Twins
 
@@ -30,6 +34,10 @@ class ServerRuntime:
         self.alerts = Alerts(self)
         self.admin_log = AdminLog(self)
         self.knowledge_log = KnowledgeLog(self)
+        self.access = Access(self)
+        self.audit = Audit(self)
+        self.dlp = Dlp(self)
+        self.spot_checks = SpotChecks(self)
         self.privacy = PrivacyStore(server.services.db)
         self.knowledge = CompanyKnowledge(self)
         self.oauth = OAuthStore(server.services.db)
@@ -58,16 +66,32 @@ class ServerRuntime:
         self.privacy.ensure_schema()
         self.oauth.ensure_schema()
         self.twins.ensure_schema()
+        self.dlp.ensure_schema()
+        self.spot_checks.ensure_schema()
+        if self.dlp.seed():
+            self._announce_check()
         self.analyzer.start()
+        self.spot_checks.start()
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
 
     async def stop(self) -> None:
         await self.analyzer.stop()
+        await self.spot_checks.stop()
         await self.twins.stop()
         await self.alerts.stop()
         if self._http is not None:
             await self._http.aclose()
             self._http = None
+
+    def _announce_check(self) -> None:
+        """First start with the content check: employees read about it and confirm again."""
+        if not self.store.list_consents(limit=1):
+            return  # nobody confirmed an older notice; the current default says it
+        for name, mode in (("default", "work"), ("personal", "personal")):
+            policy, _ = self.policy(mode)
+            policy.notice_text = with_check_notice(policy.notice_text, mode)
+            policy.notice_version += 1
+            self.store.put_policy(policy.model_dump(), 0, name=name)
 
     def http(self) -> httpx.AsyncClient:
         if self._http is None:
@@ -95,7 +119,7 @@ class ServerRuntime:
         body, _ = self.store.get_policy("company")
         return CompanyQuota.model_validate(body) if body else CompanyQuota()
 
-    def _local_midnight(self) -> datetime:
+    def local_midnight(self) -> datetime:
         try:
             tz = ZoneInfo(self.timezone())
         except (ZoneInfoNotFoundError, ValueError):
@@ -103,15 +127,15 @@ class ServerRuntime:
         return datetime.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
 
     def day_start(self) -> int:
-        return int(self._local_midnight().timestamp())
+        return int(self.local_midnight().timestamp())
 
     def month_start(self) -> int:
-        return int(self._local_midnight().replace(day=1).timestamp())
+        return int(self.local_midnight().replace(day=1).timestamp())
 
     def check_quotas(self, user_id: int, mode: str) -> None:
         """After a call: raise the 80% and 100% alerts it crossed."""
         policy, _, dept = self.policy_for(user_id, mode)
-        today = self._local_midnight()
+        today = self.local_midnight()
         if policy.daily_token_quota > 0:
             self.alerts.raise_if_crossed(
                 scope="user",
@@ -151,6 +175,7 @@ class ServerRuntime:
         for mode in ("work", "personal"):
             policy, _ = self.policy(mode)
             self.store.purge_records(policy.retention_days, mode)
+            self.dlp.purge(policy.retention_days, mode)
             if mode == "work":
                 self.knowledge_log.purge(policy.retention_days)
 

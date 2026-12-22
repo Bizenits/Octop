@@ -507,7 +507,10 @@ class Analyzer:
                 by_user[r["user_id"]].append(r)
             for user_id, recs in by_user.items():
                 for batch in batches(recs):
-                    text = "\n\n".join(record_text(i + 1, r) for i, r in enumerate(batch))
+                    # These calls do not pass the gateway, so they are checked here.
+                    text = "\n\n".join(
+                        self.rt.dlp.clean_text(record_text(i + 1, r)) for i, r in enumerate(batch)
+                    )
                     reply, used = await call_model(self.rt.http(), provider, s.model, text)
                     tokens += used
                     try:

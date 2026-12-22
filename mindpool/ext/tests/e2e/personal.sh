@@ -33,6 +33,8 @@ $C 'hello before confirming' 2>&1 | grep -o '请先在[^"]*' | head -1 | sed 's/
 V=$(curl -s $P/api/mindpool/client/status -H "$H" | j 'd["notice"]["version"]')
 curl -s -X POST $P/api/mindpool/client/consent -H "$H" -H 'content-type: application/json' -d "{\"version\":$V}" | j '"6 confirmed:", d["notice"]["confirmed"], "text starts:", d["notice"]["text"][:12]'
 $C 'hello from personal mode' 2>&1 | grep -c '^END' | sed 's/^/7 company model turns done: /'
+$C '电话13800138000' >/dev/null 2>&1
+curl -s "$S/api/mindpool/admin/dlp/events" -H "$AH" | j '"   content check in personal mode (no content kept):", [(r["level"], r["rule_name"], r["context"]) for r in d["rows"] if r["mode"]=="personal"]'
 curl -s -X POST $P/api/mindpool/client/sync -H "$H" >/dev/null  # also reports usage
 curl -s "$S/api/mindpool/admin/usage?days=1" -H "$AH" | j '"8 gateway usage:", sorted((r["user_label"], r["mode"], r["calls"]) for r in d["rows"])'
 curl -s "$S/api/mindpool/admin/events" -H "$AH" | j '"   personal events (title kept?):", [(e["mode"], "title" in e["payload"]) for e in d if e["mode"]=="personal"][:3]'

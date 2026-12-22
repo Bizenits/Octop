@@ -37,11 +37,13 @@ DELETED = {
     "tokens": ("mindpool_oauth_grants", ""),
     "twin": ("mindpool_twin_items", ""),
     "knowledge_access": ("mindpool_knowledge_access", ""),
+    "dlp_events": ("mindpool_dlp_events", ""),
     "knowledge_not_adopted": ("mindpool_knowledge", " AND status <> 'approved'"),
 }
 # What stays without the person.
 ANONYMISED = {
     "usage": ("mindpool_gateway_usage", ""),
+    "spot_checks": ("mindpool_spot_check_items", ""),
     "knowledge_adopted": ("mindpool_knowledge", " AND status = 'approved'"),
 }
 

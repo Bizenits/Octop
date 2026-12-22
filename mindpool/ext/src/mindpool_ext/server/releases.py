@@ -23,9 +23,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from octop.api.deps import require_admin
-
 from ..settings import mindpool_dir
+from .access import admin_user
 from .changes import note_changes
 from .runtime import ServerRuntime
 from .store import now
@@ -239,7 +238,7 @@ def _platform(p: str) -> str:
 
 
 @admin.get("", summary="Desktop client releases")
-async def list_releases(request: Request, _: Any = Depends(require_admin())) -> dict[str, Any]:
+async def list_releases(request: Request, _: Any = Depends(admin_user)) -> dict[str, Any]:
     rows = _store(request).all()
     m = manifest(rows, _base_url(request))
     return {
@@ -251,7 +250,7 @@ async def list_releases(request: Request, _: Any = Depends(require_admin())) -> 
 
 @admin.post("", summary="Create a release (unpublished until it has installers and is published)")
 async def create_release(
-    body: ReleaseBody, request: Request, user: Any = Depends(require_admin())
+    body: ReleaseBody, request: Request, user: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     store = _store(request)
     if store.get(body.version) is not None:
@@ -262,7 +261,7 @@ async def create_release(
 
 @admin.patch("/{version}", summary="Change notes, required flag or publish state")
 async def patch_release(
-    version: str, body: ReleasePatch, request: Request, _: Any = Depends(require_admin())
+    version: str, body: ReleasePatch, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     store = _store(request)
     rel = _need(store, version)
@@ -277,7 +276,7 @@ async def patch_release(
 
 @admin.delete("/{version}", summary="Delete a release and its uploaded installers")
 async def delete_release(
-    version: str, request: Request, _: Any = Depends(require_admin())
+    version: str, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, bool]:
     store = _store(request)
     _need(store, version)
@@ -292,7 +291,7 @@ async def upload_asset(
     platform: str,
     request: Request,
     file: UploadFile = File(...),
-    _: Any = Depends(require_admin()),
+    _: Any = Depends(admin_user),
 ) -> dict[str, Any]:
     store = _store(request)
     rel = _need(store, version)
@@ -326,7 +325,7 @@ async def link_asset(
     platform: str,
     body: AssetLink,
     request: Request,
-    _: Any = Depends(require_admin()),
+    _: Any = Depends(admin_user),
 ) -> dict[str, Any]:
     store = _store(request)
     rel = _need(store, version)
@@ -346,7 +345,7 @@ async def link_asset(
 
 @admin.delete("/{version}/assets/{platform}", summary="Remove one platform's installer")
 async def remove_asset(
-    version: str, platform: str, request: Request, _: Any = Depends(require_admin())
+    version: str, platform: str, request: Request, _: Any = Depends(admin_user)
 ) -> dict[str, Any]:
     store = _store(request)
     rel = _need(store, version)

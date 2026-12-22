@@ -350,7 +350,9 @@ class Twins:
             for batch in batches(records):
                 titles = [i["title"] for i in self.items(user_id)]
                 text = "已有条目：" + ("；".join(titles) or "无") + "\n\n"
-                text += "\n\n".join(record_text(n, r) for n, r in enumerate(batch, start=1))
+                text += "\n\n".join(
+                    self._rt.dlp.clean_text(record_text(n, r)) for n, r in enumerate(batch, start=1)
+                )
                 reply, used = await call_model(
                     self._rt.http(), provider, model, text, system=SYSTEM_PROMPT
                 )

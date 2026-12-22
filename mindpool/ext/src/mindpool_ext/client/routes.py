@@ -59,6 +59,13 @@ async def status(request: Request, _: Any = Depends(current_user)) -> dict[str, 
     return _rt(request).view()
 
 
+@router.get("/dlp", summary="What the company's content check did to recent calls")
+async def dlp_notices(
+    request: Request, after: int = 0, _: Any = Depends(current_user)
+) -> dict[str, Any]:
+    return _rt(request).dlp_notices.after(after)
+
+
 class EnrollBody(BaseModel):
     sso: bool = Field(
         default=True,

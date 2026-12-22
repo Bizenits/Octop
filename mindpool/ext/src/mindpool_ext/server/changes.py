@@ -18,7 +18,7 @@ _MAXPEOPLE = 100
 # Long texts, titles drawn from people's work, and webhook addresses or signing secrets: only say that they changed.
 _HIDDEN = {"notice_text", "robots", "title", "content", "notes"}
 # Values that are user ids; shown as names when the log is read.
-PEOPLE = {"managers", "own_key_users", "successor_id"}
+PEOPLE = {"managers", "own_key_users", "successor_id", "system", "audit", "business"}
 # Department ids, likewise.
 GROUPS = {"group_ids"}
 

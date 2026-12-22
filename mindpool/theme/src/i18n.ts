@@ -7,9 +7,11 @@
  */
 import i18n from "i18next";
 import { companyEn, companyZh } from "./i18nCompany";
+import { complianceEn, complianceZh } from "./i18nCompliance";
 
 const zh = {
   ...companyZh,
+  ...complianceZh,
   nav: {
     home: "任务工作台",
     projects: "项目",
@@ -364,7 +366,6 @@ const zh = {
       usage: "用量",
       sessions: "会话",
       records: "工作记录",
-      audit: "查看留痕",
       releases: "客户端版本",
       insights: "知识与画像",
       catalog: "技能与专家",
@@ -378,13 +379,8 @@ const zh = {
     notice: "员工使用前要确认的说明",
     noticeHint: "改了说明文字或记录级别后，所有员工要重新确认才能继续用 AI。",
     askAgain: "保存后要求所有员工重新确认",
-    viewsTitle: "谁查看了工作记录",
-    viewer: "查看人",
-    whose: "查看了谁的",
     action: "操作",
-    viewAction: { list: "看列表", open: "打开一条", profiles: "看员工画像总览", profile: "看某人画像", team_list: "看部门记录列表", team_profiles: "看部门画像总览", twin: "看数字分身", knowledge_log: "看知识检索记录" },
-    consentsTitle: "员工确认说明的记录",
-    noticeVersion: "说明版本",
+    viewAction: { list: "看列表", open: "打开一条", profiles: "看员工画像总览", profile: "看某人画像", team_list: "看部门记录列表", team_profiles: "看部门画像总览", twin: "看数字分身", knowledge_log: "看知识检索记录", dlp: "看敏感内容命中记录" },
     user: "员工",
     state: "状态",
     deviceState: { active: "使用中", revoked: "已停用" },
@@ -477,6 +473,7 @@ const zh = {
 
 const en: typeof zh = {
   ...companyEn,
+  ...complianceEn,
   nav: { home: "Task workbench", projects: "Projects", work: "Work mode", admin: "Enrollment", mode: "Switch mode", records: "My work records", profile: "My profile", connect: "Company connection" },
   work: {
     title: "Work mode",
@@ -822,7 +819,6 @@ const en: typeof zh = {
       usage: "Usage",
       sessions: "Sessions",
       records: "Work records",
-      audit: "Access log",
       releases: "Client versions",
       insights: "Knowledge & profiles",
       catalog: "Skills & experts",
@@ -836,13 +832,8 @@ const en: typeof zh = {
     notice: "Notice employees confirm before use",
     noticeHint: "After you change this text or the record level, every employee confirms again before using AI.",
     askAgain: "Ask every employee to confirm again",
-    viewsTitle: "Who looked at work records",
-    viewer: "Viewer",
-    whose: "Whose records",
     action: "Action",
-    viewAction: { list: "Listed", open: "Opened one", profiles: "People overview", profile: "One profile", team_list: "Listed department", team_profiles: "Department overview", twin: "Digital twin", knowledge_log: "Knowledge searches" },
-    consentsTitle: "Notice confirmations",
-    noticeVersion: "Notice version",
+    viewAction: { list: "Listed", open: "Opened one", profiles: "People overview", profile: "One profile", team_list: "Listed department", team_profiles: "Department overview", twin: "Digital twin", knowledge_log: "Knowledge searches", dlp: "Content-check hits" },
     user: "Employee",
     state: "Status",
     deviceState: { active: "Active", revoked: "Disabled" },

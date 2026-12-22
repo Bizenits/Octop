@@ -517,6 +517,24 @@ async def project_results(project_id: str, request: Request, _: Any = Depends(cu
                 "message_id": t["message_id"],
                 "thread_title": str(getattr(row, "title", "") or "") if row else "",
             }
+    from .project_tools import created_files
+
+    for item in created_files(p):
+        rel = str(item["path"])
+        target = (root / rel).resolve()
+        if rel in seen or not item["exists"] or not target.is_relative_to(root):
+            continue
+        row = threads.get(str(item.get("thread_id") or "")) if item.get("thread_id") else None
+        seen[rel] = {
+            "path": rel,
+            "name": target.name,
+            "size": int(item["size"]),
+            "mtime": int(target.stat().st_mtime),
+            "op": "office",
+            "thread_id": str(item.get("thread_id") or ""),
+            "message_id": "",
+            "thread_title": str(getattr(row, "title", "") or "") if row else "",
+        }
     return list(seen.values())
 
 
@@ -643,3 +661,87 @@ async def rewind_turn(
             mark_turn_reverted(ws_host, thread_id, message_id)
     result["applied"] = [x.lstrip("/") for x in applied]
     return result
+
+
+# ── batch 13: search, Office files, timeline ──────────────────────────────────
+
+
+@projects_router.get("/{project_id}/search", summary="Full-text search of the project folder")
+async def project_search(
+    project_id: str, q: str = "", k: int = 20, _: Any = Depends(current_user)
+) -> Any:
+    from .project_tools import ProjectIndex
+
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    if not Path(p.path).is_dir():
+        return JSONResponse(status_code=409, content={"message": "项目文件夹不存在"})
+    hits = await asyncio.to_thread(ProjectIndex(p).search, q, max(1, min(k, 50)))
+    return {"hits": hits}
+
+
+@projects_router.get("/{project_id}/office", summary="Office files the AI made in this project")
+async def project_office(project_id: str, _: Any = Depends(current_user)) -> Any:
+    from .project_tools import created_files
+
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    return created_files(p)
+
+
+class OfficeRemoveBody(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+
+
+@projects_router.post("/{project_id}/office/remove", summary="Delete an Office file the AI made")
+async def project_office_remove(
+    project_id: str, body: OfficeRemoveBody, _: Any = Depends(current_user)
+) -> Any:
+    from .project_tools import OfficeError, remove_created
+
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    try:
+        return {"removed": remove_created(p, body.path)}
+    except OfficeError as exc:
+        return JSONResponse(status_code=400, content={"message": str(exc)})
+
+
+TIMELINE_ROWS = 600
+
+
+@projects_router.get("/{project_id}/timeline", summary="Recent turns of the project, step by step")
+async def project_timeline(
+    project_id: str, request: Request, limit: int = 10, _: Any = Depends(current_user)
+) -> Any:
+    from .records import timeline_turns
+
+    p = _find(project_id)
+    if p is None:
+        return JSONResponse(status_code=404, content={"message": "项目不存在"})
+    db = _rt(request).server.services.db
+    with db.connect() as conn:
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT m.id, m.thread_id, m.role, m.message_id, m.created_at, m.message_json "
+                "FROM thread_messages m JOIN threads t ON t.thread_id = m.thread_id "
+                "WHERE t.agent_id = ? ORDER BY m.id DESC LIMIT ?",
+                (p.agent_id, TIMELINE_ROWS),
+            ).fetchall()
+        ]
+    rows.reverse()
+    threads = _rt(request).server.services.thread_repo
+    turns = timeline_turns(rows)[-max(1, min(limit, 50)) :]
+    titles: dict[str, str] = {}
+    for t in turns:
+        tid = t["thread_id"]
+        if tid not in titles:
+            row = threads.get(tid)
+            titles[tid] = str(getattr(row, "title", "") or "") if row else ""
+        t["title"] = titles[tid]
+    turns.reverse()
+    return {"agent_id": p.agent_id, "turns": turns}

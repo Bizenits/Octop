@@ -2,6 +2,16 @@
 
 基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b14 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。正式文档见 [manual/](manual/README.md)（产品概述、安装部署、管理员手册、员工手册、接口参考、安全与隐私、运维、常见问题、开发者指南），版本说明见 [CHANGELOG.md](CHANGELOG.md)，参与开发见 [CONTRIBUTING.md](CONTRIBUTING.md)，分批计划见 [ROADMAP.md](ROADMAP.md)。下面按批次记录每批做了什么、怎么验证、默认决定和限制。
 
+## 第十三批：本地工作面增强
+
+项目右侧多了三栏：**过程**（每一轮 AI 用了哪些工具，进行中还是完成）、**搜索**（全文检索文件夹，含 Word、Excel、PowerPoint、PDF）、**定时任务**（到点让 AI 在这个项目里干活）。AI 在项目里多了两个工具：`search_project_files` 全文检索、`create_office_file` 新建 Word、Excel、PowerPoint；生成的文件在“成果”里标“Office”，可以删除。
+
+试用：`bash mindpool/ext/tests/e2e/up.sh && bash mindpool/ext/tests/e2e/enroll.sh && bash mindpool/ext/tests/e2e/workbench.sh`（最后会停掉服务端，验证断网时的撤销和检索）。
+
+默认决定：索引放在 `<数据目录>/mindpool/index/`，不写进员工文件夹；单个文件超过 20 MB 不索引；Office 文件只新建、不覆盖。
+
+限制：AI 生成的 Office 文件不在按轮撤销里，要在“成果”里单独删除；PDF 只取文字层，扫描件里的字查不到；“@ 文件”目前是在搜索结果里点“引用”复制路径，再粘到对话里。
+
 ## 第十二批：组织同步与撤权
 
 管理员在“入网管理 → 组织同步”里选数据来源（上传文件、LDAP / AD、钉钉、飞书、企业微信），先“预览变化”，再“立即同步”或开定时同步。部门变成用户组，人员放进对应部门；目录里离职或消失的人进“离职办理”，一次办理停用账号、停用电脑、冻结并移交数字分身。电脑被停用后约 20 秒锁定。“系统健康”页列出要处理的问题和各版本客户端的电脑数。

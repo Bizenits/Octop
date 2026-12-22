@@ -12,6 +12,7 @@ import {
   type RewindResult,
   type Turn,
 } from "../mindpool/api";
+import { OfficeRemoveButton, SchedulePanel, SearchPanel, TimelinePanel } from "./WorkTools";
 import "../i18n";
 import styles from "./projects.module.less";
 
@@ -104,11 +105,18 @@ export default function RightPanel({
             <Tooltip key="r" title={t("mindpool.projects.reveal")}>
               <Button size="small" icon={<FolderOpen size={14} />} onClick={() => void open(r.path, true)} />
             </Tooltip>,
+            ...(r.op === "office"
+              ? [<OfficeRemoveButton key="d" project={project} path={r.path} onDone={onChanged} />]
+              : []),
           ]}
         >
           <List.Item.Meta
             avatar={<FileText size={16} />}
-            title={r.name}
+            title={
+              <>
+                {r.name} {r.op === "office" ? <Tag color="purple">{t("mindpool.projectTools.officeTag")}</Tag> : null}
+              </>
+            }
             description={
               <span className={styles.muted}>
                 {r.path} · {formatSize(r.size)} · {dayjs.unix(r.mtime).format("MM-DD HH:mm")}
@@ -193,10 +201,18 @@ export default function RightPanel({
     <div className={styles.panel}>
       <Tabs
         size="small"
+        destroyInactiveTabPane
         items={[
           { key: "results", label: t("mindpool.projects.tabs.results"), children: resultsTab },
           { key: "changes", label: t("mindpool.projects.tabs.changes"), children: changesTab },
           { key: "checkpoints", label: t("mindpool.projects.tabs.checkpoints"), children: checkpointsTab },
+          { key: "timeline", label: t("mindpool.projectTools.tabs.timeline"), children: <TimelinePanel project={project} /> },
+          {
+            key: "search",
+            label: t("mindpool.projectTools.tabs.search"),
+            children: <SearchPanel project={project} onOpen={(p) => void open(p, false)} />,
+          },
+          { key: "schedule", label: t("mindpool.projectTools.tabs.schedule"), children: <SchedulePanel project={project} /> },
         ]}
       />
       <Modal

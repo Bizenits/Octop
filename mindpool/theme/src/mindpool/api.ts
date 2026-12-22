@@ -115,7 +115,7 @@ export interface ResultFile {
   name: string;
   size: number;
   mtime: number;
-  op: FileOp;
+  op: FileOp | "office";
   thread_id: string;
   message_id: string;
   thread_title: string;

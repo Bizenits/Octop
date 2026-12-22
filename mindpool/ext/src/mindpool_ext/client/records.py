@@ -349,3 +349,59 @@ def prepare(records: list[dict[str, Any]], bundle: dict[str, Any]) -> list[dict[
         shaped["ts"] = rec["ts"]
         out.append(shaped)
     return out
+
+
+def timeline_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Turns of the given message rows (oldest first), each with its steps in order.
+
+    For the project's timeline; nothing is uploaded. The newest turn may still
+    be running: its last step has no result yet.
+    """
+    out: list[dict[str, Any]] = []
+    by_thread: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        d = _data(str(r["message_json"]))
+        tid = str(r["thread_id"])
+        cur = by_thread.get(tid)
+        if r["role"] == "human" or cur is None:
+            question, _ = _text_and_reasoning(d.get("content"))
+            cur = {
+                "thread_id": tid,
+                "question": question[:300],
+                "started_at": int(r["created_at"]),
+                "ended_at": int(r["created_at"]),
+                "steps": [],
+                "answer": "",
+            }
+            by_thread[tid] = cur
+            out.append(cur)
+            if r["role"] == "human":
+                continue
+        cur["ended_at"] = int(r["created_at"])
+        if r["role"] == "ai":
+            text, _ = _text_and_reasoning(d.get("content"))
+            if text:
+                cur["answer"] = text[:300]
+            for call in d.get("tool_calls") or []:
+                cur["steps"].append(
+                    {
+                        "id": str(call.get("id") or ""),
+                        "tool": str(call.get("name") or ""),
+                        "args": _args_text(call.get("args"))[:200],
+                        "status": "running",
+                        "at": int(r["created_at"]),
+                    }
+                )
+        elif r["role"] == "tool":
+            cid = str(d.get("tool_call_id") or "")
+            step = next((s for s in cur["steps"] if s["id"] == cid and cid), None)
+            if step is None:
+                step = {
+                    "id": cid,
+                    "tool": str(d.get("name") or ""),
+                    "args": "",
+                    "at": int(r["created_at"]),
+                }
+                cur["steps"].append(step)
+            step["status"] = "error" if str(d.get("status") or "") == "error" else "done"
+    return out

@@ -90,6 +90,10 @@ class CompanyTools:
             tools: list[Any] = list(original(services))
             if _active is not None and _active.enabled:
                 tools += _active.build()
+            if _active is not None and _active._rt.mode == "work":
+                from . import project_tools
+
+                tools += project_tools.build(_active._rt)
             return tools
 
         upstream.build_knowledge_tools = build_knowledge_tools

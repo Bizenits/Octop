@@ -11,6 +11,7 @@ from octop.infra.extensions import PublicPaths
 
 from . import __version__
 from .settings import load_settings
+from .version import product_version
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ info_router = APIRouter(prefix="/api/mindpool", tags=["mindpool"])
 @info_router.get("/info", summary="Which Mindpool role this instance runs")
 async def info() -> dict[str, Any]:
     s = load_settings()
-    return {"role": s.role, "version": __version__}
+    return {"role": s.role, "version": product_version(), "extension": __version__}
 
 
 _UPGRADE_PATHS = ("/api/update/upgrade", "/api/update/check", "/api/update/restart")
@@ -92,6 +93,7 @@ class MindpoolExtension:
                 department_routes,
                 gateway,
                 mcp_routes,
+                org_routes,
                 privacy_routes,
                 releases,
                 routes,
@@ -115,6 +117,8 @@ class MindpoolExtension:
             app.include_router(mcp_routes.admin)
             app.include_router(twin_routes.mine)
             app.include_router(twin_routes.admin)
+            app.include_router(org_routes.device)
+            app.include_router(org_routes.admin)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)
@@ -128,7 +132,7 @@ class MindpoolExtension:
             app.include_router(client_routes.projects_router)
             app.include_router(relay.router)
             client_routes.install_lock_middleware(app, self._client_rt)
-        logger.info("mindpool %s: role=%s", __version__, role or "off (plain personal)")
+        logger.info("mindpool %s: role=%s", product_version(), role or "off (plain personal)")
 
     def public_paths(self) -> PublicPaths:
         exact = ["/api/mindpool/info"]

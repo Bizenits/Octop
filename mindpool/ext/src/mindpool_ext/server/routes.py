@@ -13,9 +13,9 @@ from pydantic import BaseModel, Field, field_validator
 from octop.api.deps import current_user
 from octop.infra.errors import ErrorCode, OctopError
 
-from .. import __version__
 from .. import catalog as company_catalog
 from ..records_shape import Redactor, shape_record
+from ..version import product_version
 from .access import admin_user
 from .analysis import AnalysisSettings, profile
 from .auth import DeviceAuthError, authenticate_device
@@ -199,7 +199,7 @@ async def device_bundle(request: Request) -> Any:
     bundle["device"] = auth.device.public()
     bundle["user"] = {"id": auth.device.user_id, "label": rt.user_label(auth.device.user_id)}
     bundle["department"] = dept.name if dept else ""
-    bundle["server_version"] = __version__
+    bundle["server_version"] = product_version()
     return bundle
 
 

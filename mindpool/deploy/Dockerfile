@@ -11,6 +11,7 @@ ARG BASE=ghcr.io/tencentcloud/octop:1.0.3b14
 FROM ${BASE}
 
 COPY mindpool/ext /opt/mindpool/ext
+COPY mindpool/VERSION /opt/mindpool/ext/src/mindpool_ext/_product_version.txt
 RUN uv pip install --python /app/.venv/bin/python --no-deps /opt/mindpool/ext \
     && /app/.venv/bin/python -c "import mindpool_ext"
 

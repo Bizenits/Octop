@@ -166,6 +166,8 @@ jobs:
           plat="${{ matrix.plat }}"
           rel=desktop/portable/release
           tree="$rel/Octop-${plat}"
+          # The product version the extension reports to the company server.
+          printf '%s\n' "$OCTOP_VERSION" > mindpool/ext/src/mindpool_ext/_product_version.txt
           uv pip install --no-deps --target "$tree/packages" ./mindpool/ext
           # Rebuild the zip from the tree so Windows (which ships the zip) gets it too.
           zip_name="Octop-portable-${plat}-${OCTOP_VERSION}.zip"

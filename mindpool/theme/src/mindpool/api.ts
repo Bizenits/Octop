@@ -301,7 +301,7 @@ export interface AlertSettings {
 export interface QuotaAlert {
   id: string;
   ts: number;
-  scope: "user" | "department" | "company";
+  scope: "user" | "department" | "company" | "system";
   label: string;
   period: string;
   threshold: number;

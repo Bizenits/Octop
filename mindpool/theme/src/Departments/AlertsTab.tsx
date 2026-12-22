@@ -152,7 +152,10 @@ export default function AlertsTab() {
           {
             title: t("mindpool.alerts.level"),
             key: "level",
-            render: (_: unknown, a: QuotaAlert) => (
+            render: (_: unknown, a: QuotaAlert) =>
+              a.scope === "system" ? (
+                "—"
+              ) : (
               <>
                 <Tag color={a.threshold >= 100 ? "red" : "orange"}>{a.threshold}%</Tag>
                 {a.used.toLocaleString()} / {a.quota.toLocaleString()}

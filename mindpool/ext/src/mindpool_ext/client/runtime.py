@@ -14,9 +14,9 @@ from typing import Any
 
 import httpx
 
-from .. import __version__
 from .. import catalog as company_catalog
 from ..settings import load_settings, mode_label
+from ..version import product_version
 from .company_rules import CompanyRules
 from .company_tools import CompanyTools
 from .dlp_notices import DlpNotices
@@ -40,6 +40,7 @@ USAGE_BATCH = 200
 TELEMETRY_INTERVAL = 60
 IDLE_INTERVAL = 10
 CATALOG_INTERVAL = 600
+STATUS_INTERVAL = 20
 
 
 NEVER = float("-inf")
@@ -69,6 +70,11 @@ class ClientRuntime:
         self._last_bundle_at = NEVER
         self._last_telemetry_at = NEVER
         self._last_catalog_at = NEVER
+        self._last_status_at = NEVER
+        self._status_interval = float(STATUS_INTERVAL)
+        # Servers before 1.6.0 have no quick check; then only the bundle sync locks.
+        self._status_supported = True
+        self._epoch = ""
         self._catalog_lock = asyncio.Lock()
         self._queue: RecordQueue | None = None
         self._reader: TurnReader | None = None
@@ -97,7 +103,7 @@ class ClientRuntime:
         await self._repair_projects()
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(20.0, connect=10.0),
-            headers={CLIENT_VERSION_HEADER: __version__},
+            headers={CLIENT_VERSION_HEADER: product_version()},
         )
         idle = not self.state.device_token and not self.state.locked
         if self.server_url and idle and not self._pending_alive():
@@ -174,7 +180,7 @@ class ClientRuntime:
         body = {
             "name": socket.gethostname()[:120],
             "os": f"{platform.system()} {platform.release()}"[:60],
-            "client_version": __version__,
+            "client_version": product_version(),
             "instance_id": self.state.instance_id,
             "mode": self.mode,
         }
@@ -310,6 +316,40 @@ class ClientRuntime:
         if changed or not self._gateway_provider_present():
             await self.apply_bundle()
 
+    async def check_status(self) -> None:
+        """Every ~20 seconds: lock at once when revoked; fetch the bundle when it changed."""
+        assert self._http is not None
+        try:
+            resp = await self._http.get(
+                f"{self.server_url}/api/mindpool/device/status",
+                headers=self.device_headers(),
+                timeout=15.0,
+            )
+        except httpx.HTTPError:
+            return  # the bundle sync reports being offline
+        if resp.status_code == 404:
+            self._status_supported = False
+            return
+        if resp.status_code in (401, 403):
+            self._lock("locked", _message(resp, f"这台电脑的{mode_label()}已被管理员停用"))
+            return
+        if resp.status_code == 426:
+            self._lock(
+                "upgrade_required", _message(resp, f"需要升级客户端后才能继续使用{mode_label()}")
+            )
+            return
+        if resp.status_code >= 400:
+            return
+        data = resp.json()
+        self._status_interval = float(
+            max(5, min(int(data.get("interval") or STATUS_INTERVAL), 300))
+        )
+        epoch = str(data.get("epoch") or "")
+        if self._epoch and epoch and epoch != self._epoch:
+            self._last_bundle_at = time.monotonic()
+            await self.sync_bundle()
+        self._epoch = epoch
+
     def _lock(self, status: str, message: str) -> None:
         self.state.status = status
         self.state.last_error = message
@@ -421,7 +461,7 @@ class ClientRuntime:
         return f"{self.server_url}{gw.get('base_url', '/api/mindpool/gw/v1')}"
 
     def device_headers(self) -> dict[str, str]:
-        return {**self._auth(), CLIENT_VERSION_HEADER: __version__}
+        return {**self._auth(), CLIENT_VERSION_HEADER: product_version()}
 
     # ── work sessions ─────────────────────────────────────────────────────
 
@@ -750,6 +790,14 @@ class ClientRuntime:
         if now - self._last_bundle_at >= refresh or self.state.status == "offline":
             self._last_bundle_at = now
             await self.sync_bundle()
+        if (
+            self._status_supported
+            and not self.state.locked
+            and self.state.status == "enrolled"
+            and now - self._last_status_at >= self._status_interval
+        ):
+            self._last_status_at = now
+            await self.check_status()
         if not self.state.locked and now - self._last_telemetry_at >= TELEMETRY_INTERVAL:
             self._last_telemetry_at = now
             await self.push_usage()
@@ -758,7 +806,11 @@ class ClientRuntime:
         if not self.state.locked and now - self._last_catalog_at >= CATALOG_INTERVAL:
             self._last_catalog_at = now
             await self.sync_catalog()
-        return 30.0 if self.state.status == "offline" else float(TELEMETRY_INTERVAL)
+        if self.state.status == "offline":
+            return 30.0
+        if self._status_supported and not self.state.locked:
+            return self._status_interval
+        return float(TELEMETRY_INTERVAL)
 
     async def _loop(self) -> None:
         while True:

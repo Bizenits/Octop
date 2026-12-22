@@ -59,11 +59,11 @@ def test_first_sync_does_not_wait_on_a_freshly_booted_computer(tmp_path, monkeyp
 
         return call
 
-    for name in ("sync_bundle", "push_usage", "push_records", "sync_catalog"):
+    for name in ("sync_bundle", "check_status", "push_usage", "push_records", "sync_catalog"):
         monkeypatch.setattr(rt, name, spy(name))
     monkeypatch.setattr(runtime.time, "monotonic", lambda: 20.0)
     asyncio.run(rt._tick())
-    assert calls == ["sync_bundle", "push_usage", "push_records", "sync_catalog"]
+    assert calls == ["sync_bundle", "check_status", "push_usage", "push_records", "sync_catalog"]
     calls.clear()
     asyncio.run(rt._tick())
     assert calls == []  # intervals still apply

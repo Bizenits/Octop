@@ -93,6 +93,8 @@ for (const [key, value] of Object.entries(modeEnv(mode, { home: homedir(), env: 
   if (value === undefined) delete process.env[key];
   else process.env[key] = value;
 }
+// The extension reports this to the company server (enrollment, every call).
+process.env.MINDPOOL_VERSION = productVersion();
 installTheme(
   process.env.OCTOP_HOME && process.env.OCTOP_HOME.trim()
     ? process.env.OCTOP_HOME.trim().replace(/^~(?=$|[\\/])/, homedir())

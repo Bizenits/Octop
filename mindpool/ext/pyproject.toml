@@ -16,6 +16,8 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mindpool_ext"]
+# Written at build time (Dockerfile, desktop workflow); git ignores it.
+artifacts = ["src/mindpool_ext/_product_version.txt"]
 
 [tool.ruff]
 extend = "../../pyproject.toml"

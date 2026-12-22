@@ -8,10 +8,12 @@
 import i18n from "i18next";
 import { companyEn, companyZh } from "./i18nCompany";
 import { complianceEn, complianceZh } from "./i18nCompliance";
+import { orgEn, orgZh } from "./i18nOrg";
 
 const zh = {
   ...companyZh,
   ...complianceZh,
+  ...orgZh,
   nav: {
     home: "任务工作台",
     projects: "项目",
@@ -474,6 +476,7 @@ const zh = {
 const en: typeof zh = {
   ...companyEn,
   ...complianceEn,
+  ...orgEn,
   nav: { home: "Task workbench", projects: "Projects", work: "Work mode", admin: "Enrollment", mode: "Switch mode", records: "My work records", profile: "My profile", connect: "Company connection" },
   work: {
     title: "Work mode",

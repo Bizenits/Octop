@@ -204,6 +204,23 @@ class Alerts:
                 self._tasks.add(task)
                 task.add_done_callback(self._tasks.discard)
 
+    def notify(self, aid: str, text: str, scope: str = "system") -> bool:
+        """A one-off notice to the group robots (sync failures, health problems)."""
+        with self._db.transaction() as conn:
+            cur = conn.execute(
+                "INSERT INTO mindpool_alerts(id, ts, scope, subject, label, period, "
+                "threshold, used, quota) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0) "
+                "ON CONFLICT (id) DO NOTHING",
+                (aid, now(), scope, aid, text[:200], ""),
+            )
+            new = int(getattr(cur, "rowcount", 0) or 0) > 0
+        robots = self.settings().robots
+        if new and robots:
+            task = asyncio.create_task(self._send(aid, robots, text))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        return new
+
     async def _send(self, aid: str, robots: list[Robot], text: str) -> None:
         results = []
         for r in robots:

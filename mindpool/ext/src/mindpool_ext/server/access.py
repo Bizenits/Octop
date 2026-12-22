@@ -113,6 +113,15 @@ ROUTES: dict[str, set[str]] = {
     "GET /twins/{user_id}": {_B},
     "POST /twins/{user_id}/share": {_B},
     "POST /twins/{user_id}/handover": {_B},
+    "GET /org": {_S},
+    "PUT /org": {_S},
+    "POST /org/file": {_S},
+    "POST /org/run": {_S},
+    "GET /leavers": {_S, _B},
+    "POST /leavers/{user_id}/offboard": {_S},
+    "POST /leavers/{user_id}/keep": {_S},
+    "GET /health": {_S, _A},
+    "GET /versions": {_S, _A, _B},
 }
 
 

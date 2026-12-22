@@ -18,6 +18,8 @@ import {
 import dayjs from "dayjs";
 import PageShell from "@/layouts/PageShell";
 import AccessTab from "../Compliance/AccessTab";
+import HealthTab from "../Org/HealthTab";
+import OrgTab from "../Org/OrgTab";
 import AuditTab from "../Compliance/AuditTab";
 import DlpEventsPanel from "../Compliance/DlpEventsPanel";
 import DlpRulesPanel from "../Compliance/DlpRulesPanel";
@@ -305,9 +307,11 @@ export default function AdminPage() {
   if (!access) return null;
   const may = (...duties: Duty[]) => duties.some((d) => access.duties.includes(d));
   const all: { key: string; label: string; for: Duty[]; children: React.ReactNode }[] = [
+    { key: "health", label: t("mindpool.health.tab"), for: ["system", "audit"], children: <HealthTab /> },
     { key: "devices", label: t("mindpool.admin.tabs.devices"), for: ["system", "audit", "business"], children: devicesTab },
     { key: "policy", label: t("mindpool.admin.tabs.policy"), for: ["system"], children: policyTab },
     { key: "personal", label: t("mindpool.admin.tabs.personal"), for: ["system"], children: <PersonalPolicyTab /> },
+    { key: "org", label: t("mindpool.org.tab"), for: ["system"], children: <OrgTab /> },
     { key: "departments", label: t("mindpool.dept.tab"), for: ["business"], children: <DepartmentsTab /> },
     { key: "alerts", label: t("mindpool.dept.alertsTab"), for: ["business"], children: <AlertsTab /> },
     { key: "usage", label: t("mindpool.admin.tabs.usage"), for: ["system", "audit", "business"], children: usageTab },

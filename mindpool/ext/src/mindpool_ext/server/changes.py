@@ -15,8 +15,18 @@ from typing import Any
 _MAX_VALUE = 300
 _MAX_CHANGES = 50
 _MAXPEOPLE = 100
-# Long texts, titles drawn from people's work, and webhook addresses or signing secrets: only say that they changed.
-_HIDDEN = {"notice_text", "robots", "title", "content", "notes"}
+# Long texts, titles drawn from people's work, webhook addresses, signing and app secrets,
+# and uploaded organization files: only say that they changed.
+_HIDDEN = {
+    "notice_text",
+    "robots",
+    "title",
+    "content",
+    "notes",
+    "app_secret",
+    "people",
+    "departments",
+}
 # Values that are user ids; shown as names when the log is read.
 PEOPLE = {"managers", "own_key_users", "successor_id", "system", "audit", "business"}
 # Department ids, likewise.

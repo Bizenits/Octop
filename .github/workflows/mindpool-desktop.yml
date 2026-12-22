@@ -84,14 +84,16 @@ jobs:
     steps:
       - id: set
         env:
-          PLATFORMS: ${{ github.event.inputs.platforms || 'darwin-arm64,windows-amd64,linux-amd64' }}
+          PLATFORMS: ${{ github.event.inputs.platforms || 'darwin-arm64,darwin-amd64,windows-amd64,linux-amd64' }}
         run: |
           set -euo pipefail
           python3 <<'PY'
           import json, os
           all_plats = [
               {"plat": "linux-amd64", "arch": "amd64", "os": "ubuntu-24.04"},
+              # Apple silicon runners are often short: ask for two kinds, one is enough.
               {"plat": "darwin-arm64", "arch": "arm64", "os": "macos-26"},
+              {"plat": "darwin-arm64", "arch": "arm64", "os": "macos-14"},
               {"plat": "darwin-amd64", "arch": "amd64", "os": "macos-15-intel"},
               {"plat": "windows-amd64", "arch": "amd64", "os": "windows-latest"},
           ]
@@ -108,7 +110,7 @@ jobs:
           PY
 
   package:
-    name: "${{ matrix.plat }}"
+    name: "${{ matrix.plat }} (${{ matrix.os }})"
     needs: [frontend, select-platforms]
     runs-on: ${{ matrix.os }}
     env:
@@ -245,7 +247,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: Mindpool-desktop-${{ matrix.plat }}
+          name: Mindpool-desktop-${{ matrix.plat }}-${{ matrix.os }}
           path: |
             desktop/src/release/Mindpool-desktop-*.dmg
             desktop/src/release/Mindpool-desktop-*.exe

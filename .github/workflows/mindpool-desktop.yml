@@ -6,18 +6,16 @@ name: Mindpool Desktop Package
 # the shell starts through mindpool/desktop/main/entry.ts (personal / work
 # mode). Upstream files are not changed; this mirrors octop-desktop.yml.
 #
-# Runs on every push to mindpool/main that touches mindpool/ (macOS Apple
-# silicon, Windows and Linux), and from the Actions tab (Run workflow) once
+# Runs when a release tag like mindpool-v0.2.0 is pushed (macOS Apple
+# silicon, Windows and Linux), so day-to-day pushes do not rebuild three
+# installers each time. Also runs from the Actions tab (Run workflow) once
 # this file is on the default branch, where you can also bake in the company
 # server address so employees never type it. On a fork, Actions must first be
 # enabled in the repository's Actions tab.
 
 on:
   push:
-    branches: [mindpool/main]
-    paths:
-      - "mindpool/**"
-      - ".github/workflows/mindpool-desktop.yml"
+    tags: ["mindpool-v*"]
   workflow_dispatch:
     inputs:
       platforms:

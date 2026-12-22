@@ -29,6 +29,9 @@ fi
 echo "==> Build"
 "$NODE_BIN/vite" build --config vite.config.ts --mode production
 
+echo "==> Brand"
+python3 "$REPO_DIR/mindpool/brand/apply.py" "$OUT_ROOT/dist"
+
 cp theme.json preview.svg "$OUT_ROOT/"
 
 echo "==> Package"

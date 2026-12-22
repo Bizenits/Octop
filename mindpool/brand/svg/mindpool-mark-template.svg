@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- macOS menu-bar template icon: solid black silhouette, alpha channel carries the shape -->
+  <g fill="none" stroke="#000000">
+    <circle cx="512" cy="560" r="340" stroke-width="44"/>
+    <circle cx="512" cy="560" r="245" stroke-width="50"/>
+    <circle cx="512" cy="560" r="150" stroke-width="56"/>
+  </g>
+  <path d="M512 340 C 556 422 604 470 604 560 A 92 92 0 1 1 420 560 C 420 470 468 422 512 340 Z" fill="#000000"/>
+</svg>

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C1A32"/>
+      <stop offset="0.55" stop-color="#12264A"/>
+      <stop offset="1" stop-color="#1E3D70"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.44" r="0.6">
+      <stop offset="0" stop-color="#E8A85C" stop-opacity="0.30"/>
+      <stop offset="0.6" stop-color="#E8A85C" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#E8A85C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="copper" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#B87333"/>
+      <stop offset="0.5" stop-color="#E0A254"/>
+      <stop offset="1" stop-color="#F6CC82"/>
+    </linearGradient>
+    <linearGradient id="drop" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F4DCB2"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F6CC82" stop-opacity="0.9"/>
+      <stop offset="0.5" stop-color="#B87333" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#F6CC82" stop-opacity="0.9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- squircle body -->
+  <rect x="24" y="24" width="976" height="976" rx="236" fill="url(#bg)"/>
+  <rect x="24" y="24" width="976" height="976" rx="236" fill="url(#glow)"/>
+  <rect x="25.5" y="25.5" width="973" height="973" rx="234.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+
+  <!-- ripples: pool of minds -->
+  <g fill="none" stroke="url(#copper)">
+    <circle cx="512" cy="560" r="340" stroke-width="30" opacity="0.28"/>
+    <circle cx="512" cy="560" r="245" stroke-width="34" opacity="0.52"/>
+    <circle cx="512" cy="560" r="150" stroke-width="38" opacity="0.95"/>
+  </g>
+
+  <!-- droplet: a mind joining the pool -->
+  <path d="M512 340 C 556 422 604 470 604 560 A 92 92 0 1 1 420 560 C 420 470 468 422 512 340 Z" fill="url(#drop)"/>
+  <circle cx="476" cy="536" r="15" fill="#FFFFFF" opacity="0.9"/>
+</svg>

@@ -2,7 +2,14 @@
 
 基于上游 [TencentCloud/Octop](https://github.com/TencentCloud/Octop) 1.0.3b12 的改造分支，不改上游代码：后端是一个 Octop 扩展（`mindpool/ext`），前端是一个主题（`mindpool/theme`）。分批计划见 [ROADMAP.md](ROADMAP.md)。员工用的话从“第二批”看起：服务端部署好，电脑上装客户端即可。
 
-## 第三批：工作过程全文记录
+## 品牌：全部显示为 Mindpool
+
+用的是 2026-12-22 的品牌元素包（`mindpool/brand/`：矢量母版、网页和 PWA 图标、桌面图标、托盘图标、吉祥物）。上游代码一行不改，品牌在构建时盖上去：
+
+- **网页 / 主题：** `mindpool/theme/scripts/build.sh` 构建完后跑 `mindpool/brand/apply.py`，把 favicon、横竖版 logo、PWA 图标、吉祥物换成 Mindpool 的（文件名不变），再把界面上能看到的单词 “Octop” 换成 “Mindpool”。类名、`X-Octop-*` 请求头、`OCTOP_*` 环境变量这类代码里的名字不动，脚本会检查换完后它们一个没少、界面上一个 “Octop” 也不剩，否则构建失败。上游的吉祥物动画（`.webm`）没有对应的 Mindpool 版本，直接去掉，界面用静态图。
+- **桌面客户端：** 启动页、出错页的 logo 和标题，窗口标题、托盘提示、“关于”对话框都换成 Mindpool（`mindpool/desktop/brand-plugin.ts` 在打包时替换）；安装包、程序图标、托盘图标用品牌包里的图标，Windows 的 `.ico` 由 512 像素图标生成。
+
+
 
 工作模式里每一轮 AI 工作都整理成一条“工作记录”上传到公司服务端，用于知识积累、过程资产沉淀和能力评估参考。
 

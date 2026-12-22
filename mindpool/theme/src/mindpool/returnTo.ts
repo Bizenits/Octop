@@ -2,7 +2,8 @@
  * Bring a signed-out visitor back to a Mindpool page after login.
  *
  * Upstream login always lands on /chat. A computer asking to join work mode
- * opens /mindpool/enroll on the server; if the employee still has to sign in
+ * opens /mindpool/enroll on the server, an AI app asking for company
+ * knowledge opens /mindpool/authorize; if the employee still has to sign in
  * (company SSO), the page they came for is kept here for this tab and taken
  * back once, when the dashboard lands on /chat.
  */
@@ -11,7 +12,8 @@ const MAX_AGE_MS = 15 * 60 * 1000;
 
 /** Only our own pages are remembered, never an arbitrary address. */
 export function isReturnPath(path: string): boolean {
-  return /^\/mindpool\/enroll(\?|$)/.test(path) && !path.includes("//");
+  // The query may hold another address (an app's callback); the path may not.
+  return /^\/mindpool\/(enroll|authorize)(\?|$)/.test(path);
 }
 
 export function rememberReturnTo(path: string): void {

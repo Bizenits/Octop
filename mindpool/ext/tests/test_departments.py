@@ -250,6 +250,8 @@ def test_erasing_one_person_keeps_totals_and_the_audit_trail(rt):
     rt.releases.ensure_schema()
     rt.analyzer.store.ensure_schema()
     rt.privacy.ensure_schema()
+    rt.oauth.ensure_schema()
+    rt.twins.ensure_schema()
     for uid in (1, 2):
         rt.store.record_gateway_call(
             user_id=uid,

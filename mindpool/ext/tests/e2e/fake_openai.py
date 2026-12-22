@@ -58,6 +58,16 @@ def _analysis(body: dict[str, object]) -> str | None:
     import re
 
     msgs = body.get("messages") or []
+    if isinstance(msgs, list) and msgs and "MINDPOOL_TWIN" in str(msgs[0].get("content", "")):
+        return json.dumps(
+            {
+                "items": [
+                    {"kind": "habit", "title": "语气简短", "content": "回答尽量简短。"},
+                    {"kind": "practice", "title": "先写结论", "content": "先写结论，再列数据。"},
+                ]
+            },
+            ensure_ascii=False,
+        )
     if (
         not isinstance(msgs, list)
         or not msgs

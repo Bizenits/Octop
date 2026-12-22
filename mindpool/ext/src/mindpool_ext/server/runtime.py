@@ -11,10 +11,13 @@ import httpx
 from fastapi import Request
 
 from .alerts import Alerts
+from .company_knowledge import CompanyKnowledge
 from .departments import Department, Departments, effective_policy
+from .oauth import OAuthStore
 from .policy import PersonalPolicy, WorkPolicy
 from .privacy import PrivacyStore
 from .store import MindpoolStore
+from .twins import Twins
 
 
 class ServerRuntime:
@@ -24,12 +27,15 @@ class ServerRuntime:
         self.departments = Departments(server)
         self.alerts = Alerts(self)
         self.privacy = PrivacyStore(server.services.db)
+        self.knowledge = CompanyKnowledge(self)
+        self.oauth = OAuthStore(server.services.db)
         from .releases import ReleaseStore
 
         self.releases = ReleaseStore(server.services.db)
         from .analysis import Analyzer
 
         self.analyzer = Analyzer(self)
+        self.twins = Twins(self)
         self._http: httpx.AsyncClient | None = None
         self._purged_at = 0.0
 
@@ -44,11 +50,14 @@ class ServerRuntime:
         self.departments.store.ensure_schema()
         self.alerts.ensure_schema()
         self.privacy.ensure_schema()
+        self.oauth.ensure_schema()
+        self.twins.ensure_schema()
         self.analyzer.start()
         self._http = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=15.0))
 
     async def stop(self) -> None:
         await self.analyzer.stop()
+        await self.twins.stop()
         await self.alerts.stop()
         if self._http is not None:
             await self._http.aclose()

@@ -187,7 +187,12 @@ async def device_bundle(request: Request) -> Any:
         return _device_error(exc)
     policy, version, dept = rt.policy_for(auth.device.user_id, auth.device.mode)
     bundle = build_bundle(
-        policy, version, rt.provider_rows(), GATEWAY_PATH, user_id=auth.device.user_id
+        policy,
+        version,
+        rt.provider_rows(),
+        GATEWAY_PATH,
+        user_id=auth.device.user_id,
+        company_knowledge=rt.knowledge.settings().work_tools,
     )
     bundle["device"] = auth.device.public()
     bundle["user"] = {"id": auth.device.user_id, "label": rt.user_label(auth.device.user_id)}
@@ -622,6 +627,9 @@ class KnowledgePatch(BaseModel):
     content: str | None = Field(default=None, max_length=8000)
     tags: list[str] | None = Field(default=None, max_length=5)
     kind: str | None = Field(default=None, pattern="^(knowledge|practice|prompt|template)$")
+    group_ids: list[str] | None = Field(
+        default=None, max_length=200, description="User groups that may find it; empty: everyone."
+    )
     status: str | None = Field(default=None, pattern="^(pending|approved|rejected)$")
 
 
@@ -829,6 +837,17 @@ async def device_catalog(request: Request) -> Any:
     except DeviceAuthError as exc:
         return _device_error(exc)
     items = _catalog_items(rt, auth.device.user_id)
+    if auth.device.mode == "work":
+        items += [
+            {
+                **entry,
+                "name": meta["name"],
+                "description": meta["description"],
+                "files": len(files),
+                "size": sum(len(d) for _, d in files),
+            }
+            for entry, meta, files in rt.twins.catalog_for(auth.device.user_id)
+        ]
     return {"items": [{k: v for k, v in i.items() if k != "group_ids"} for i in items]}
 
 
@@ -839,6 +858,10 @@ async def device_catalog_bundle(kind: str, ref_id: str, request: Request) -> Any
         auth = authenticate_device(request, rt)
     except DeviceAuthError as exc:
         return _device_error(exc)
+    if auth.device.mode == "work":
+        for entry, meta, files in rt.twins.catalog_for(auth.device.user_id):
+            if (kind, ref_id) == (entry["kind"], entry["ref_id"]):
+                return company_catalog.encode_bundle(kind, ref_id, meta, files)
     entries = _catalog_entries(rt, auth.device.user_id)
     if not any(e["kind"] == kind and e["ref_id"] == ref_id for e in entries):
         return JSONResponse(status_code=404, content={"message": "not in the company catalog"})

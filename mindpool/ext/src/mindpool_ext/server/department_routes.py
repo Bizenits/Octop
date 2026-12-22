@@ -137,6 +137,15 @@ def _scope(rt: ServerRuntime, user: Any) -> set[int]:
     return rt.departments.people_managed_by(int(user.id))
 
 
+@team.get("/pages", summary="Which optional pages the signed-in person has")
+async def my_pages(request: Request, user: Any = Depends(current_user)) -> dict[str, bool]:
+    rt = _rt(request)
+    return {
+        "team": bool(rt.departments.managed_by(int(user.id))),
+        "twin": rt.twins.settings().enabled,
+    }
+
+
 @team.get("", summary="Departments I manage; empty for everyone else")
 async def my_team(request: Request, user: Any = Depends(current_user)) -> dict[str, Any]:
     rt = _rt(request)

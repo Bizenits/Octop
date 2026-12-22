@@ -6,6 +6,8 @@ describe("return after login", () => {
 
   it("only remembers the enrollment page", () => {
     expect(isReturnPath("/mindpool/enroll?code=AB12-CD34&sso=1")).toBe(true);
+    expect(isReturnPath("/mindpool/authorize?redirect_uri=http://127.0.0.1:5000/cb")).toBe(true);
+    expect(isReturnPath("/mindpool/enroll//evil.example")).toBe(false);
     expect(isReturnPath("/mindpool/admin")).toBe(false);
     expect(isReturnPath("//evil.example/mindpool/enroll")).toBe(false);
     rememberReturnTo("/chat");

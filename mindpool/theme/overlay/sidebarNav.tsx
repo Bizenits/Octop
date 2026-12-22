@@ -2,7 +2,7 @@
  * Overlay of dashboard/src/layouts/sidebarNav.tsx.
  * Puts the Mindpool entries at the top of the sidebar, by role.
  */
-import { ArrowLeftRight, FolderKanban, LayoutDashboard, MonitorSmartphone, ShieldCheck, NotebookText, UserRoundSearch } from "lucide-react";
+import { ArrowLeftRight, Copy, FolderKanban, Laptop, LayoutDashboard, MonitorSmartphone, ShieldCheck, NotebookText, UserRoundSearch, UsersRound } from "lucide-react";
 import "../src/i18n";
 import type { OctopUser } from "../../../dashboard/src/api/modules/auth";
 import {
@@ -11,6 +11,7 @@ import {
   type NavSection,
 } from "../../../dashboard/src/layouts/sidebarNav.tsx";
 import { cachedRole, type MindpoolRole } from "../src/mindpool/role";
+import { optionalPages } from "../src/mindpool/pages";
 import { canSwitchMode, currentMode } from "../src/ModeSwitch/mode";
 import ModeToggle from "../src/ModeSwitch/ModeToggle";
 
@@ -60,6 +61,27 @@ const profileNavItem: NavItem = {
   labelKey: "mindpool.nav.profile",
 };
 
+const teamNavItem: NavItem = {
+  key: "mindpool-team",
+  path: "/mindpool/team",
+  icon: <UsersRound size={16} strokeWidth={1.8} />,
+  labelKey: "mindpool.dept.nav",
+};
+
+const twinNavItem: NavItem = {
+  key: "mindpool-twin",
+  path: "/mindpool/twin",
+  icon: <Copy size={16} strokeWidth={1.8} />,
+  labelKey: "mindpool.twin.nav",
+};
+
+const devicesNavItem: NavItem = {
+  key: "mindpool-devices",
+  path: "/mindpool/devices",
+  icon: <Laptop size={16} strokeWidth={1.8} />,
+  labelKey: "mindpool.devices.nav",
+};
+
 const modeNavItem: NavItem = {
   key: "mindpool-mode",
   path: "/mindpool/mode",
@@ -87,6 +109,9 @@ export const MINDPOOL_NAV_KEYS = new Set([
   adminNavItem.key,
   recordsNavItem.key,
   profileNavItem.key,
+  teamNavItem.key,
+  twinNavItem.key,
+  devicesNavItem.key,
   modeNavItem.key,
 ]);
 
@@ -98,10 +123,18 @@ export function mindpoolNavItems(
   const mode = desktop ? [modeToggleItem()] : [];
   if (role === "work") return [...mode, projectsNavItem, workbenchNavItem, workNavItem];
   if (role === "personal") return [...mode, workbenchNavItem, connectNavItem];
-  if (role === "server")
-    return user?.role === "admin"
-      ? [workbenchNavItem, recordsNavItem, profileNavItem, adminNavItem]
-      : [workbenchNavItem, recordsNavItem, profileNavItem];
+  if (role === "server") {
+    const pages = optionalPages(user);
+    return [
+      workbenchNavItem,
+      recordsNavItem,
+      profileNavItem,
+      ...(pages.twin ? [twinNavItem] : []),
+      ...(pages.team ? [teamNavItem] : []),
+      devicesNavItem,
+      ...(user?.role === "admin" ? [adminNavItem] : []),
+    ];
+  }
   return [...mode, workbenchNavItem];
 }
 

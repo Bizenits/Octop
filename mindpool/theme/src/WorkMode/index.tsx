@@ -164,6 +164,9 @@ export default function WorkModePage() {
             <Descriptions.Item label={t("mindpool.work.account")}>
               {status.user?.label}
             </Descriptions.Item>
+            {status.policy.department ? (
+              <Descriptions.Item label={t("mindpool.dept.name")}>{status.policy.department}</Descriptions.Item>
+            ) : null}
             <Descriptions.Item label={t("mindpool.work.models")}>
               {status.policy.models.join("、") || "—"}
             </Descriptions.Item>
@@ -186,9 +189,19 @@ export default function WorkModePage() {
                 </Descriptions.Item>
               </>
             ) : (
-              <Descriptions.Item label={t("mindpool.work.recordLevel")}>
-                {t(`mindpool.work.record.${status.policy.record_level}`)}
-              </Descriptions.Item>
+              <>
+                <Descriptions.Item label={t("mindpool.work.recordLevel")}>
+                  {t(`mindpool.work.record.${status.policy.record_level}`)}
+                </Descriptions.Item>
+                <Descriptions.Item label={t("mindpool.dept.connectors")}>
+                  {status.policy.connectors
+                    ? status.policy.connectors.join("、") || t("mindpool.rules.noneAllowed")
+                    : t("mindpool.rules.all")}
+                </Descriptions.Item>
+                <Descriptions.Item label={t("mindpool.rules.guard")}>
+                  {t(`mindpool.rules.guardOptions.${status.policy.command_guard ?? "warn"}`)}
+                </Descriptions.Item>
+              </>
             )}
             <Descriptions.Item label={t("mindpool.work.lastSync")}>
               {status.last_sync_at

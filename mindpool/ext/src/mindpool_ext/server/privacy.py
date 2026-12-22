@@ -33,6 +33,8 @@ DELETED = {
     "events": ("mindpool_events", ""),
     "sessions": ("mindpool_sessions", ""),
     "enrollments": ("mindpool_enrollments", ""),
+    "tokens": ("mindpool_oauth_grants", ""),
+    "twin": ("mindpool_twin_items", ""),
     "knowledge_not_adopted": ("mindpool_knowledge", " AND status <> 'approved'"),
 }
 # What stays without the person.
@@ -76,6 +78,11 @@ class PrivacyStore:
                 conn.execute("DELETE FROM mindpool_knowledge WHERE user_id = ?", (user_id,))
             for table, cond in ANONYMISED.values():
                 conn.execute(f"UPDATE {table} SET user_id = 0 WHERE user_id = ?{cond}", (user_id,))
+            conn.execute("DELETE FROM mindpool_oauth_codes WHERE user_id = ?", (user_id,))
+            conn.execute("DELETE FROM mindpool_twins WHERE user_id = ?", (user_id,))
+            conn.execute(
+                "UPDATE mindpool_twins SET successor_id = 0 WHERE successor_id = ?", (user_id,)
+            )
             conn.execute(
                 "DELETE FROM mindpool_alerts WHERE scope = 'user' AND subject LIKE ?",
                 (f"{user_id}/%",),

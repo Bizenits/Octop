@@ -21,6 +21,11 @@ import ReleasesTab from "../Releases/ReleasesTab";
 import InsightsTab from "../Insights/InsightsTab";
 import CatalogTab from "../Catalog/CatalogTab";
 import PersonalPolicyTab from "../PersonalMode/PersonalPolicyTab";
+import DepartmentsTab from "../Departments/DepartmentsTab";
+import AlertsTab from "../Departments/AlertsTab";
+import PrivacyTab from "../Departments/PrivacyTab";
+import TwinsTab from "../Twin/TwinsTab";
+import { WorkRulesFields, workRulesFromForm, workRulesToForm } from "../Departments/WorkRules";
 import {
   serverApi,
   type ConsentRow,
@@ -78,6 +83,7 @@ export default function AdminPage() {
         approval_tools: p.policy.approval_tools.join(", "),
         redact_patterns: (p.policy.redact_patterns ?? []).join("\n"),
         ask_again: false,
+        ...workRulesToForm(p.policy),
       });
     } catch (err) {
       message.error(errorText(err));
@@ -126,6 +132,7 @@ export default function AdminPage() {
         .split(/[,，\s]+/)
         .map((x) => x.trim())
         .filter(Boolean),
+      ...workRulesFromForm(v),
     };
     setSaving(true);
     try {
@@ -217,6 +224,7 @@ export default function AdminPage() {
       <Form.Item name="approval_tools" label={t("mindpool.admin.approvalTools")} extra={t("mindpool.admin.approvalHint")}>
         <Input />
       </Form.Item>
+      <WorkRulesFields modelIds={resolvedIds.filter((id) => id !== "auto")} connectors={policy.connector_kinds} />
       <Form.Item name="refresh_seconds" label={t("mindpool.admin.refresh")}>
         <InputNumber min={30} max={86400} style={{ width: 200 }} />
       </Form.Item>
@@ -334,16 +342,20 @@ export default function AdminPage() {
           { key: "devices", label: t("mindpool.admin.tabs.devices"), children: devicesTab },
           { key: "policy", label: t("mindpool.admin.tabs.policy"), children: policyTab },
           { key: "personal", label: t("mindpool.admin.tabs.personal"), children: <PersonalPolicyTab /> },
+          { key: "departments", label: t("mindpool.dept.tab"), children: <DepartmentsTab /> },
+          { key: "alerts", label: t("mindpool.dept.alertsTab"), children: <AlertsTab /> },
           { key: "usage", label: t("mindpool.admin.tabs.usage"), children: usageTab },
           { key: "sessions", label: t("mindpool.admin.tabs.sessions"), children: sessionsTab },
           {
             key: "records",
             label: t("mindpool.admin.tabs.records"),
-            children: <RecordsView admin users={people} />,
+            children: <RecordsView scope="admin" users={people} />,
           },
           { key: "insights", label: t("mindpool.admin.tabs.insights"), children: <InsightsTab /> },
           { key: "catalog", label: t("mindpool.admin.tabs.catalog"), children: <CatalogTab /> },
           { key: "audit", label: t("mindpool.admin.tabs.audit"), children: auditTab },
+          { key: "twins", label: t("mindpool.twin.tab"), children: <TwinsTab /> },
+          { key: "privacy", label: t("mindpool.privacy.tab"), children: <PrivacyTab /> },
           { key: "releases", label: t("mindpool.admin.tabs.releases"), children: <ReleasesTab /> },
         ]}
       />

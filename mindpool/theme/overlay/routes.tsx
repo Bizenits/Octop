@@ -24,6 +24,11 @@ export const MINDPOOL_PAGES: { path: string; key: string }[] = [
   { path: "/mindpool/work", key: "mindpool-work" },
   { path: "/mindpool/admin", key: "mindpool-admin" },
   { path: "/mindpool/enroll", key: "mindpool-admin" },
+  { path: "/mindpool/records", key: "mindpool-records" },
+  { path: "/mindpool/profile", key: "mindpool-profile" },
+  { path: "/mindpool/twin", key: "mindpool-twin" },
+  { path: "/mindpool/team", key: "mindpool-team" },
+  { path: "/mindpool/devices", key: "mindpool-devices" },
   { path: "/mindpool/mode", key: "mindpool-mode" },
   { path: WORKBENCH_HOME_PATH, key: WORKBENCH_NAV_KEY },
 ];
@@ -35,6 +40,10 @@ const AdminPage = lazy(() => import("../src/ServerAdmin/AdminPage"));
 const EnrollPage = lazy(() => import("../src/ServerAdmin/EnrollPage"));
 const MyRecordsPage = lazy(() => import("../src/WorkRecords/MyRecordsPage"));
 const MyProfilePage = lazy(() => import("../src/Insights/MyProfilePage"));
+const AuthorizePage = lazy(() => import("../src/Knowledge/AuthorizePage"));
+const MyTwinPage = lazy(() => import("../src/Twin/MyTwinPage"));
+const TeamPage = lazy(() => import("../src/Departments/TeamPage"));
+const MyDevicesPage = lazy(() => import("../src/ServerAdmin/MyDevicesPage"));
 const ModeSwitchPage = lazy(() => import("../src/ModeSwitch"));
 
 refreshRole();
@@ -65,6 +74,10 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/mindpool/enroll", element: <EnrollPage /> },
   { path: "/mindpool/records", element: <MyRecordsPage /> },
   { path: "/mindpool/profile", element: <MyProfilePage /> },
+  { path: "/mindpool/authorize", element: <AuthorizePage /> },
+  { path: "/mindpool/twin", element: <MyTwinPage /> },
+  { path: "/mindpool/team", element: <TeamPage /> },
+  { path: "/mindpool/devices", element: <MyDevicesPage /> },
   { path: "/mindpool/mode", element: <ModeSwitchPage /> },
   ...upstreamRouteConfigs.map((rc) =>
     rc.path === "/"

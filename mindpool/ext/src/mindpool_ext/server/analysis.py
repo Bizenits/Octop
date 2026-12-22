@@ -72,7 +72,8 @@ SCHEMA = (
         status      TEXT NOT NULL DEFAULT 'pending',
         created_at  BIGINT NOT NULL,
         reviewed_by BIGINT NOT NULL DEFAULT 0,
-        reviewed_at BIGINT NOT NULL DEFAULT 0
+        reviewed_at BIGINT NOT NULL DEFAULT 0,
+        group_ids   TEXT NOT NULL DEFAULT '[]'
     )""",
     "CREATE INDEX IF NOT EXISTS idx_mindpool_knowledge_status ON mindpool_knowledge(status, created_at)",
     """CREATE TABLE IF NOT EXISTS mindpool_analysis_runs (
@@ -356,11 +357,13 @@ class AnalysisStore:
         for r in rows:
             r["tags"] = json.loads(r["tags"] or "[]")
             r["sources"] = json.loads(r["sources"] or "[]")
+            r["group_ids"] = json.loads(r["group_ids"] or "[]")
         return rows
 
     def update_knowledge(self, kid: str, reviewer: int, **fields: Any) -> bool:
-        if "tags" in fields:
-            fields["tags"] = json.dumps(fields["tags"], ensure_ascii=False)
+        for name in ("tags", "group_ids"):
+            if name in fields:
+                fields[name] = json.dumps(fields[name], ensure_ascii=False)
         if "status" in fields:
             fields["reviewed_by"] = reviewer
             fields["reviewed_at"] = now()

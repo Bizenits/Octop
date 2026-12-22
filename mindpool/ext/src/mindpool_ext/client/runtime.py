@@ -18,6 +18,7 @@ from .. import __version__
 from .. import catalog as company_catalog
 from ..settings import load_settings, mode_label
 from .company_rules import CompanyRules
+from .company_tools import CompanyTools
 from .projects import load_projects
 from .records import RecordQueue, TurnReader, prepare
 from .state import ClientState, load_state, public_view, save_state
@@ -69,6 +70,7 @@ class ClientRuntime:
         self._queue: RecordQueue | None = None
         self._reader: TurnReader | None = None
         self.rules = CompanyRules(self)
+        self.tools = CompanyTools(self)
 
     # ── lifecycle ─────────────────────────────────────────────────────────
 
@@ -84,6 +86,7 @@ class ClientRuntime:
     async def start(self) -> None:
         install_session_header()
         self.rules.install()
+        self.tools.install()
         await self._repair_projects()
         self._http = httpx.AsyncClient(
             timeout=httpx.Timeout(20.0, connect=10.0),
@@ -251,6 +254,16 @@ class ClientRuntime:
     def _auth(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.state.device_token}"}
 
+    async def ask_server(self, path: str, body: dict[str, Any]) -> str:
+        """POST to the company server with the device token; returns its ``text``."""
+        assert self._http is not None
+        resp = await self._http.post(
+            f"{self.server_url}{path}", json=body, headers=self._auth(), timeout=60.0
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(_message(resp, f"公司服务器返回 HTTP {resp.status_code}"))
+        return str(resp.json().get("text") or "")
+
     async def sync_bundle(self) -> None:
         assert self._http is not None
         try:
@@ -350,6 +363,7 @@ class ClientRuntime:
         self._apply_approvals(bundle)
         rules_changed = self.rules.apply_command_rules()
         rebuild = self.rules.take_connector_change()
+        rebuild = self.tools.take_change() or rebuild
         settings = self.server.services.settings_repo
         cur_provider, cur_model = settings.get_active_model()
         ids = [m.get("id") for m in models]

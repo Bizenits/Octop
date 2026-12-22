@@ -1,4 +1,4 @@
-/** A searchable list of work records with a detail drawer (admin or the employee). */
+/** A searchable list of work records with a detail drawer (admin, department manager or the employee). */
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Drawer, Input, Select, Space, Table } from "antd";
@@ -14,13 +14,19 @@ import "../i18n";
 
 const PAGE = 50;
 
+/** Whose records: my own, everyone's (admin), or my departments' (manager). */
+export type RecordScope = "mine" | "admin" | "team";
+const LIST = { mine: serverApi.myRecords, admin: serverApi.records, team: serverApi.teamRecords };
+const OPEN = { mine: serverApi.myRecord, admin: serverApi.record, team: serverApi.teamRecord };
+
 export default function RecordsView({
-  admin,
+  scope,
   users = [],
 }: {
-  admin: boolean;
+  scope: RecordScope;
   users?: { id: number; label: string }[];
 }) {
+  const admin = scope !== "mine";
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [rows, setRows] = useState<WorkRecordRow[]>([]);
@@ -35,13 +41,13 @@ export default function RecordsView({
     if (admin && userId) query.user_id = userId;
     setLoading(true);
     try {
-      setRows(await (admin ? serverApi.records(query) : serverApi.myRecords(query)));
+      setRows(await LIST[scope](query));
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [admin, message, page, q, userId]);
+  }, [admin, scope, message, page, q, userId]);
 
   useEffect(() => {
     void load();
@@ -49,7 +55,7 @@ export default function RecordsView({
 
   const show = async (id: string) => {
     try {
-      setOpen(await (admin ? serverApi.record(id) : serverApi.myRecord(id)));
+      setOpen(await OPEN[scope](id));
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err));
     }

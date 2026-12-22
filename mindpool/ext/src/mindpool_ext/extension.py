@@ -87,7 +87,15 @@ class MindpoolExtension:
         self._ensure_runtime(server)
         role = self.settings.role
         if role == "server":
-            from .server import department_routes, gateway, privacy_routes, releases, routes
+            from .server import (
+                department_routes,
+                gateway,
+                mcp_routes,
+                privacy_routes,
+                releases,
+                routes,
+                twin_routes,
+            )
 
             app.state.mindpool_server = self._server_rt
             app.include_router(routes.router)
@@ -95,6 +103,11 @@ class MindpoolExtension:
             app.include_router(department_routes.admin)
             app.include_router(department_routes.team)
             app.include_router(privacy_routes.admin)
+            app.include_router(mcp_routes.public)
+            app.include_router(mcp_routes.router)
+            app.include_router(mcp_routes.admin)
+            app.include_router(twin_routes.mine)
+            app.include_router(twin_routes.admin)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)
@@ -115,6 +128,13 @@ class MindpoolExtension:
         prefixes: list[str] = []
         if self.settings.role == "server":
             exact += ["/api/mindpool/enroll/start", "/api/mindpool/enroll/poll"]
+            # These check their own tokens; the rest of /oauth/ needs a sign-in.
+            exact += [
+                "/api/mindpool/mcp/knowledge",
+                "/api/mindpool/oauth/register",
+                "/api/mindpool/oauth/token",
+                "/api/mindpool/oauth/revoke",
+            ]
             prefixes += ["/api/mindpool/device/", "/api/mindpool/gw/", "/api/mindpool/desktop/"]
         elif self.settings.role in ("work", "personal"):
             # The relay checks its own key and only answers loopback callers.

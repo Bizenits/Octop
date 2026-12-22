@@ -6,8 +6,10 @@
  * exists, so these strings are added only after upstream adds its own bundle.
  */
 import i18n from "i18next";
+import { companyEn, companyZh } from "./i18nCompany";
 
 const zh = {
+  ...companyZh,
   nav: {
     home: "任务工作台",
     projects: "项目",
@@ -183,7 +185,7 @@ const zh = {
   },
   records: {
     myTitle: "我的工作记录",
-    mySubtitle: "工作模式下每轮 AI 工作的记录：问了什么、AI 怎么做的、改了哪些文件。公司管理员也能看到，每次查看都会留痕。",
+    mySubtitle: "工作模式下每轮 AI 工作的记录：问了什么、AI 怎么做的、改了哪些文件。公司管理员和你部门的主管也能看到，每次查看都会留痕。",
     search: "搜索问题、回答或文件名",
     allPeople: "全部员工",
     time: "时间",
@@ -297,7 +299,7 @@ const zh = {
     noRecords: "这段时间没有工作模式的记录",
     disclaimer: "评分由 AI 根据工作记录给出，只作参考，不代表最终评价。",
     myTitle: "我的画像",
-    mySubtitle: "你在工作模式里的工作量、做的事、AI 给的评分和依据。管理员看到的和你看到的一样。",
+    mySubtitle: "你在工作模式里的工作量、做的事、AI 给的评分和依据。管理员和你部门的主管看到的和你看到的一样。",
   },
   catalog: {
     explain: "把这台服务器上的技能包和已发布的专家下发到员工电脑的工作模式。技能包和专家先在服务器上做好：可以自己做，也可以从技能市场、专家市场装到服务器上筛选后再下发。“必装”的员工电脑会自动安装，“可选”的员工在工作模式页里自己选装；服务器上改了内容，已装的电脑会自动更新。",
@@ -380,7 +382,7 @@ const zh = {
     viewer: "查看人",
     whose: "查看了谁的",
     action: "操作",
-    viewAction: { list: "看列表", open: "打开一条", profiles: "看员工画像总览", profile: "看某人画像" },
+    viewAction: { list: "看列表", open: "打开一条", profiles: "看员工画像总览", profile: "看某人画像", team_list: "看部门记录列表", team_profiles: "看部门画像总览", twin: "看数字分身" },
     consentsTitle: "员工确认说明的记录",
     noticeVersion: "说明版本",
     user: "员工",
@@ -474,6 +476,7 @@ const zh = {
 };
 
 const en: typeof zh = {
+  ...companyEn,
   nav: { home: "Task workbench", projects: "Projects", work: "Work mode", admin: "Enrollment", mode: "Switch mode", records: "My work records", profile: "My profile", connect: "Company connection" },
   work: {
     title: "Work mode",
@@ -640,7 +643,7 @@ const en: typeof zh = {
   },
   records: {
     myTitle: "My work records",
-    mySubtitle: "One record per AI turn in work mode: what you asked, how the AI worked, which files changed. Company admins can see them too, and every view is logged.",
+    mySubtitle: "One record per AI turn in work mode: what you asked, how the AI worked, which files changed. Company admins and your department's manager can see them too, and every view is logged.",
     search: "Search questions, answers or file names",
     allPeople: "Everyone",
     time: "Time",
@@ -754,7 +757,7 @@ const en: typeof zh = {
     noRecords: "No work-mode records in this period",
     disclaimer: "Scores come from AI reading the work records. They are a reference, not a final judgement.",
     myTitle: "My profile",
-    mySubtitle: "Your work in work mode, the kinds of work, AI scores and reasons. Admins see the same.",
+    mySubtitle: "Your work in work mode, the kinds of work, AI scores and reasons. Admins and your department's manager see the same.",
   },
   catalog: {
     explain: "Send this server's skill packages and published experts to employees' work mode. Make them on the server first, in-house or installed from the skill and expert markets and checked. Required ones install by themselves; optional ones employees pick on the Work mode page. When the server copy changes, installed computers update.",
@@ -837,7 +840,7 @@ const en: typeof zh = {
     viewer: "Viewer",
     whose: "Whose records",
     action: "Action",
-    viewAction: { list: "Listed", open: "Opened one", profiles: "People overview", profile: "One profile" },
+    viewAction: { list: "Listed", open: "Opened one", profiles: "People overview", profile: "One profile", team_list: "Listed department", team_profiles: "Department overview", twin: "Digital twin" },
     consentsTitle: "Notice confirmations",
     noticeVersion: "Notice version",
     user: "Employee",

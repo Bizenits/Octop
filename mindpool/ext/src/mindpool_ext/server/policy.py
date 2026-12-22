@@ -296,6 +296,7 @@ def build_bundle(
     provider_rows: list[Any],
     gateway_url: str,
     user_id: int = 0,
+    company_knowledge: bool = False,
 ) -> dict[str, Any]:
     routes = resolve_routes(policy, provider_rows)
     ids = [r["id"] for r in routes]
@@ -314,6 +315,8 @@ def build_bundle(
         "approval_tools": list(policy.approval_tools),
         **_mode_fields(policy, user_id),
     }
+    if bundle["mode"] == "work":
+        bundle["company_knowledge"] = company_knowledge
     # Changes when anything in the bundle does, also when the person's
     # department (and not the company policy's version) changed.
     raw = json.dumps(bundle, sort_keys=True, ensure_ascii=False)

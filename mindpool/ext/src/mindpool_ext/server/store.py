@@ -163,6 +163,8 @@ MIGRATIONS = (
     "ON mindpool_gateway_usage(department_id, ts)",
     # User groups a catalog item is for; empty: everyone.
     "ALTER TABLE mindpool_catalog ADD COLUMN group_ids TEXT NOT NULL DEFAULT '[]'",
+    # User groups an adopted knowledge item is for; empty: everyone.
+    "ALTER TABLE mindpool_knowledge ADD COLUMN group_ids TEXT NOT NULL DEFAULT '[]'",
 )
 
 DEVICE_MODES = ("work", "personal")

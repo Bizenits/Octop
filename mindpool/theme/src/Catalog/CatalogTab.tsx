@@ -1,7 +1,7 @@
 /** Company server admin: which skill packages and experts go to work instances. */
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { App, Button, Input, Popconfirm, Space, Switch, Table, Tag, Typography } from "antd";
+import { App, Button, Input, Popconfirm, Select, Space, Switch, Table, Tag, Typography } from "antd";
 import { serverApi, type CatalogKind, type CatalogView } from "../mindpool/api";
 import "../i18n";
 
@@ -13,6 +13,7 @@ interface Row {
   published: boolean;
   required: boolean;
   note: string;
+  group_ids: string[];
 }
 
 export default function CatalogTab() {
@@ -36,12 +37,12 @@ export default function CatalogTab() {
   const rows = (kind: CatalogKind): Row[] =>
     (view?.available[kind] ?? []).map((a) => {
       const item = view?.items.find((i) => i.kind === kind && i.ref_id === a.ref_id);
-      return { kind, ...a, published: !!item, required: !!item?.required, note: item?.note ?? "" };
+      return { kind, ...a, published: !!item, required: !!item?.required, note: item?.note ?? "", group_ids: item?.group_ids ?? [] };
     });
 
-  const put = async (r: Row, required: boolean) => {
+  const put = async (r: Row, required: boolean, groups = r.group_ids) => {
     try {
-      await serverApi.putCatalog(r.kind, r.ref_id, required, notes[r.ref_id] ?? r.note);
+      await serverApi.putCatalog(r.kind, r.ref_id, required, notes[r.ref_id] ?? r.note, groups);
       await load();
     } catch (err) {
       message.error(err instanceof Error ? err.message : String(err));
@@ -83,13 +84,30 @@ export default function CatalogTab() {
         {
           title: t("mindpool.catalog.note"),
           key: "note",
-          width: 200,
+          width: 160,
           render: (_: unknown, r: Row) => (
             <Input
               size="small"
               defaultValue={r.note}
               placeholder={t("mindpool.catalog.notePlaceholder")}
               onChange={(e) => setNotes((n) => ({ ...n, [r.ref_id]: e.target.value }))}
+            />
+          ),
+        },
+        {
+          title: t("mindpool.dept.audience"),
+          key: "groups",
+          width: 200,
+          render: (_: unknown, r: Row) => (
+            <Select
+              mode="multiple"
+              size="small"
+              style={{ width: "100%" }}
+              disabled={!r.published}
+              value={r.group_ids}
+              placeholder={t("mindpool.dept.everyone")}
+              onChange={(v: string[]) => void put(r, r.required, v)}
+              options={(view?.groups ?? []).map((g) => ({ value: g.id, label: g.name }))}
             />
           ),
         },

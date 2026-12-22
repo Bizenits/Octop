@@ -8,7 +8,7 @@ export default function MyRecordsPage() {
   const { t } = useTranslation();
   return (
     <PageShell title={t("mindpool.records.myTitle")} subtitle={t("mindpool.records.mySubtitle")}>
-      <RecordsView admin={false} />
+      <RecordsView scope="mine" />
     </PageShell>
   );
 }

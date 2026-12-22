@@ -44,6 +44,11 @@ export interface ClientStatus {
     upload_records?: boolean;
     /** Personal mode: this person may add their own model keys. */
     own_keys?: boolean;
+    /** The department whose settings apply; empty: the company's. */
+    department?: string;
+    /** Connector kinds allowed in work mode; null: all. */
+    connectors?: string[] | null;
+    command_guard?: CommandGuard;
   } | null;
   /** What the company records in work mode; AI stays off until it is confirmed. */
   notice?: { version: number; text: string; confirmed: number; pending: boolean } | null;
@@ -214,6 +219,99 @@ export interface WorkPolicy {
   min_client_version: string;
   lock_model_settings: boolean;
   approval_tools: string[];
+  auto_model?: AutoModel;
+  connector_access?: "all" | "listed";
+  connectors?: string[];
+  command_guard?: CommandGuard;
+  command_rules?: { pattern: string; description: string }[];
+}
+
+export type CommandGuard = "warn" | "require_approval" | "block";
+
+/** The "auto" model: which real model each kind of call goes to. */
+export interface AutoModel {
+  enabled: boolean;
+  text_model: string;
+  vision_model: string;
+  long_model: string;
+  long_chars: number;
+}
+
+export interface ConnectorKind {
+  kind: string;
+  label: string;
+}
+
+/** A department's own settings; a missing field keeps the company's. */
+export interface PolicyOverride {
+  models?: WorkPolicy["models"] | null;
+  default_model?: string | null;
+  daily_token_quota?: number | null;
+  approval_tools?: string[] | null;
+  connector_access?: "all" | "listed" | null;
+  connectors?: string[] | null;
+}
+
+export interface DepartmentConfig {
+  managers: number[];
+  monthly_token_quota: number;
+  work: PolicyOverride;
+  personal: PolicyOverride;
+}
+
+export interface Department {
+  group_id: string;
+  name: string;
+  members: number;
+  used_this_month: number;
+  config: DepartmentConfig;
+}
+
+export interface DepartmentsView {
+  departments: Department[];
+  users: { id: number; label: string }[];
+  available_models: { provider: string; model: string; name?: string }[];
+  connector_kinds: ConnectorKind[];
+}
+
+export type RobotKind = "feishu" | "wecom" | "dingtalk";
+
+export interface AlertSettings {
+  send_personal: boolean;
+  robots: { id: string; kind: RobotKind; name: string; url_hint: string; has_secret: boolean }[];
+}
+
+export interface QuotaAlert {
+  id: string;
+  ts: number;
+  scope: "user" | "department";
+  label: string;
+  period: string;
+  threshold: number;
+  used: number;
+  quota: number;
+  delivery: string;
+}
+
+export interface Team {
+  departments: {
+    group_id: string;
+    name: string;
+    monthly_token_quota: number;
+    used_this_month: number;
+    members: { id: number; label: string }[];
+  }[];
+}
+
+export interface PrivacyView {
+  users: { id: number; label: string; username: string; active: boolean }[];
+  erasures: {
+    id: string;
+    ts: number;
+    user_label: string;
+    done_by_label: string;
+    counts: Record<string, number>;
+  }[];
 }
 
 export interface PersonalPolicy extends WorkPolicy {
@@ -235,6 +333,7 @@ export interface PolicyView {
   policy: WorkPolicy;
   resolved_models: { id: string; provider: string; model: string; name?: string }[];
   available_models: { provider: string; model: string; name?: string }[];
+  connector_kinds: ConnectorKind[];
 }
 
 export interface UsageRow {
@@ -334,7 +433,7 @@ export interface RecordView {
   owner_id: number;
   owner_label: string;
   record_id: string;
-  action: "list" | "open";
+  action: string;
 }
 
 export interface ConsentRow {
@@ -423,6 +522,83 @@ export interface KnowledgeItem {
   project: string;
   status: KnowledgeStatus;
   created_at: number;
+  /** User groups that may find it; empty: everyone. */
+  group_ids: string[];
+}
+
+export type TwinKind = "habit" | "practice" | "prompt" | "template";
+
+export interface TwinItem {
+  id: string;
+  kind: TwinKind;
+  title: string;
+  content: string;
+  enabled: boolean;
+}
+
+export interface MyTwin {
+  enabled: boolean;
+  running: boolean;
+  /** Work records not read into the twin yet. */
+  unread: number;
+  twin: {
+    name: string;
+    status: "active" | "frozen";
+    on_my_computer: boolean;
+    share: "private" | "requested" | "shared" | "declined";
+    shared_count: number;
+    refreshed_at: number;
+    error: string;
+  } | null;
+  items: TwinItem[];
+}
+
+export interface TwinRow {
+  user_id: number;
+  user_label: string;
+  user_active: boolean;
+  name: string;
+  status: "active" | "frozen";
+  share: string;
+  requested: boolean;
+  shared_groups: string[];
+  items: number;
+  successor_id: number;
+  successor_label: string;
+  tokens: number;
+  refreshed_at: number;
+}
+
+export interface TwinsView {
+  settings: { enabled: boolean };
+  model_ready: boolean;
+  groups: { id: string; name: string }[];
+  users: { id: number; label: string }[];
+  twins: TwinRow[];
+}
+
+/** Where employees can search company knowledge from. */
+export interface KnowledgeAccess {
+  settings: { work_tools: boolean; mcp: boolean };
+  mcp_url: string;
+  groups: { id: string; name: string }[];
+}
+
+/** An AI app's request on the /mindpool/authorize page, as in its address. */
+export interface AuthorizeRequest {
+  client_id: string;
+  redirect_uri: string;
+  response_type: string;
+  code_challenge: string;
+  code_challenge_method: string;
+  state: string;
+  resource: string;
+}
+
+export interface ConnectedApps {
+  apps: { id: string; name: string; created_at: number; last_used_at: number }[];
+  /** Address to give an AI app; empty: the company has not opened this. */
+  mcp_url: string;
 }
 
 export interface WorkProfile {
@@ -470,6 +646,8 @@ export interface CatalogItem {
   ref_id: string;
   required: boolean;
   note: string;
+  /** User groups it is for; empty: everyone. */
+  group_ids: string[];
   name: string;
   description: string;
   files: number;
@@ -479,14 +657,74 @@ export interface CatalogItem {
 
 export interface CatalogView {
   items: CatalogItem[];
+  groups: { id: string; name: string }[];
   available: Record<CatalogKind, { ref_id: string; name: string; description: string }[]>;
 }
 
+const put = (body: unknown): RequestInit => ({ ...json(body), method: "PUT" });
+
 export const serverApi = {
+  departments: () => request<DepartmentsView>("/mindpool/admin/departments"),
+  saveDepartment: (id: string, config: DepartmentConfig) =>
+    request<DepartmentsView>(`/mindpool/admin/departments/${enc(id)}`, put(config)),
+  orderDepartments: (group_ids: string[]) =>
+    request<DepartmentsView>("/mindpool/admin/departments/order", put({ group_ids })),
+  alerts: () => request<{ settings: AlertSettings; alerts: QuotaAlert[] }>("/mindpool/admin/alerts"),
+  saveAlerts: (body: {
+    send_personal: boolean;
+    robots: { id?: string; kind: RobotKind; name: string; url?: string; secret?: string }[];
+  }) => request<AlertSettings>("/mindpool/admin/alerts", put(body)),
+  testRobot: (id: string) =>
+    request<{ ok: boolean; error: string }>(`/mindpool/admin/alerts/robots/${enc(id)}/test`, { method: "POST" }),
+  privacy: () => request<PrivacyView>("/mindpool/admin/privacy"),
+  privacyCounts: (userId: number) => request<Record<string, number>>(`/mindpool/admin/privacy/${userId}`),
+  erase: (userId: number, confirm: string, drop_adopted: boolean) =>
+    request<{ counts: Record<string, number> }>(
+      `/mindpool/admin/privacy/${userId}/erase`,
+      json({ confirm, drop_adopted }),
+    ),
+  myTwin: () => request<MyTwin>("/mindpool/me/twin"),
+  refreshTwin: () => request<MyTwin>("/mindpool/me/twin/refresh", { method: "POST" }),
+  patchTwin: (body: { name?: string; on_my_computer?: boolean }) =>
+    request<MyTwin>("/mindpool/me/twin", { ...json(body), method: "PATCH" }),
+  deleteTwin: () => request<MyTwin>("/mindpool/me/twin", { method: "DELETE" }),
+  addTwinItem: (body: Pick<TwinItem, "kind" | "title" | "content">) =>
+    request<MyTwin>("/mindpool/me/twin/items", json(body)),
+  patchTwinItem: (id: string, body: Partial<TwinItem>) =>
+    request<MyTwin>(`/mindpool/me/twin/items/${enc(id)}`, { ...json(body), method: "PATCH" }),
+  deleteTwinItem: (id: string) =>
+    request<MyTwin>(`/mindpool/me/twin/items/${enc(id)}`, { method: "DELETE" }),
+  shareTwin: (on: boolean) =>
+    request<MyTwin>("/mindpool/me/twin/share", { method: on ? "POST" : "DELETE" }),
+  twins: () => request<TwinsView>("/mindpool/admin/twins"),
+  saveTwinSettings: (enabled: boolean) =>
+    request<TwinsView>("/mindpool/admin/twins/settings", put({ enabled })),
+  twinContent: (userId: number) =>
+    request<{ name: string; items: Omit<TwinItem, "id" | "enabled">[] }>(`/mindpool/admin/twins/${userId}`),
+  decideTwinShare: (userId: number, approve: boolean, group_ids: string[]) =>
+    request<TwinsView>(`/mindpool/admin/twins/${userId}/share`, json({ approve, group_ids })),
+  handOverTwin: (userId: number, frozen: boolean, successor_id: number) =>
+    request<TwinsView>(`/mindpool/admin/twins/${userId}/handover`, json({ frozen, successor_id })),
+  knowledgeAccess: () => request<KnowledgeAccess>("/mindpool/admin/knowledge-access"),
+  saveKnowledgeAccess: (body: KnowledgeAccess["settings"]) =>
+    request<KnowledgeAccess>("/mindpool/admin/knowledge-access", put(body)),
+  authorizeRequest: (body: AuthorizeRequest) =>
+    request<{ app: string; goes_to: string; user: string }>("/mindpool/oauth/request", json(body)),
+  authorizeDecide: (body: AuthorizeRequest, approve: boolean) =>
+    request<{ redirect: string }>("/mindpool/oauth/decide", json({ ...body, approve })),
+  myApps: () => request<ConnectedApps>("/mindpool/me/apps"),
+  revokeApp: (id: string) =>
+    request<{ revoked: boolean }>(`/mindpool/me/apps/${enc(id)}/revoke`, { method: "POST" }),
+  team: () => request<Team>("/mindpool/team"),
+  teamRecords: (q: RecordQuery = {}) => request<WorkRecordRow[]>(`/mindpool/team/records${query(q)}`),
+  teamRecord: (id: string) => request<WorkRecord>(`/mindpool/team/records/${enc(id)}`),
+  teamProfiles: (days: number) => request<PeopleOverview>(`/mindpool/team/profiles?days=${days}`),
+  teamProfile: (userId: number, days: number) =>
+    request<WorkProfile>(`/mindpool/team/profiles/${userId}?days=${days}`),
   catalog: () => request<CatalogView>("/mindpool/admin/catalog"),
-  putCatalog: (kind: CatalogKind, refId: string, required: boolean, note = "") =>
+  putCatalog: (kind: CatalogKind, refId: string, required: boolean, note: string, group_ids: string[]) =>
     request<{ items: CatalogItem[] }>(`/mindpool/admin/catalog/${kind}/${enc(refId)}`, {
-      ...json({ required, note }),
+      ...json({ required, note, group_ids }),
       method: "PUT",
     }),
   deleteCatalog: (kind: CatalogKind, refId: string) =>

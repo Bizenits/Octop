@@ -28,6 +28,7 @@ import {
   type PeopleRow,
   type WorkProfile,
 } from "../mindpool/api";
+import KnowledgeAccessPanel from "../Knowledge/KnowledgeAccessPanel";
 import ProfileView from "./ProfileView";
 import "../i18n";
 
@@ -170,6 +171,7 @@ function KnowledgePanel() {
   const [status, setStatus] = useState<KnowledgeStatus>("pending");
   const [rows, setRows] = useState<KnowledgeItem[]>([]);
   const [editing, setEditing] = useState<KnowledgeItem | null>(null);
+  const [groups, setGroups] = useState<{ id: string; name: string }[]>([]);
   const [form] = Form.useForm();
 
   const load = useCallback(async () => {
@@ -183,6 +185,13 @@ function KnowledgePanel() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    serverApi
+      .knowledgeAccess()
+      .then((v) => setGroups(v.groups))
+      .catch(() => undefined);
+  }, []);
 
   const set = async (item: KnowledgeItem, patch: Partial<KnowledgeItem>) => {
     try {
@@ -261,6 +270,22 @@ function KnowledgePanel() {
           },
           { title: t("mindpool.insight.from"), dataIndex: "user_label", width: 110 },
           { title: t("mindpool.records.project"), dataIndex: "project", width: 120 },
+          {
+            title: t("mindpool.knowledge.audience"),
+            key: "groups",
+            width: 180,
+            render: (_: unknown, k: KnowledgeItem) => (
+              <Select
+                mode="multiple"
+                size="small"
+                style={{ width: "100%" }}
+                value={k.group_ids}
+                placeholder={t("mindpool.dept.everyone")}
+                onChange={(group_ids: string[]) => void set(k, { group_ids })}
+                options={groups.map((g) => ({ value: g.id, label: g.name }))}
+              />
+            ),
+          },
           { title: t("mindpool.records.time"), dataIndex: "created_at", width: 110, render: ts },
           {
             title: "",
@@ -318,7 +343,7 @@ function KnowledgePanel() {
   );
 }
 
-function PeoplePanel() {
+export function PeoplePanel({ team = false }: { team?: boolean }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
   const [days, setDays] = useState(30);
@@ -326,15 +351,14 @@ function PeoplePanel() {
   const [open, setOpen] = useState<WorkProfile | null>(null);
 
   useEffect(() => {
-    serverApi
-      .profiles(days)
+    (team ? serverApi.teamProfiles(days) : serverApi.profiles(days))
       .then(setData)
       .catch((err: unknown) => message.error(errorText(err)));
-  }, [days, message]);
+  }, [days, message, team]);
 
   const show = async (r: PeopleRow) => {
     try {
-      setOpen(await serverApi.profile(r.user_id, days));
+      setOpen(await (team ? serverApi.teamProfile : serverApi.profile)(r.user_id, days));
     } catch (err) {
       message.error(errorText(err));
     }
@@ -397,6 +421,7 @@ export default function InsightsTab() {
       items={[
         { key: "people", label: t("mindpool.insight.tabs.people"), children: <PeoplePanel /> },
         { key: "knowledge", label: t("mindpool.insight.tabs.knowledge"), children: <KnowledgePanel /> },
+        { key: "access", label: t("mindpool.knowledge.accessTab"), children: <KnowledgeAccessPanel /> },
         { key: "settings", label: t("mindpool.insight.tabs.settings"), children: <SettingsPanel /> },
       ]}
     />

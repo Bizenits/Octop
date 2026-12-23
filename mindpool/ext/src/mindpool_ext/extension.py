@@ -93,6 +93,7 @@ class MindpoolExtension:
                 compliance_routes,
                 department_routes,
                 gateway,
+                live_routes,
                 mcp_routes,
                 minutes_routes,
                 ops_routes,
@@ -131,6 +132,8 @@ class MindpoolExtension:
             app.include_router(minutes_routes.mine)
             app.include_router(minutes_routes.public)
             app.include_router(minutes_routes.device)
+            app.include_router(live_routes.mine)
+            app.include_router(live_routes.device)
             app.include_router(gateway.router)
             app.include_router(releases.public)
             app.include_router(releases.admin)

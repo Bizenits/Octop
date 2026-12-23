@@ -69,3 +69,24 @@ def test_calls_outside_a_conversation_are_background():
     assert "return uuid.uuid4().hex" in inspect.getsource(session_header)
     assert _conversation(uuid.uuid4().hex) == ""
     assert _conversation("thr_01MAEWVKWP638ZC5BWX94WZK6B") == "thr_01MAEWVKWP638ZC5BWX94WZK6B"
+
+
+def test_live_view_reaches_running_turns_the_way_it_expects():
+    """Batch 19 reads which turns are running and stops them like the Stop button."""
+    from octop.api.routers.chat import history
+    from octop.infra.agents.manager import AgentManager
+    from octop.infra.gateway.ws.ws_hub import WebSocketHub
+
+    assert callable(WebSocketHub.is_turn_active)
+    assert "self._thread_execution_locks" in inspect.getsource(AgentManager._thread_execution_lock)
+    assert callable(AgentManager.cancel_stream)
+    # The upstream Stop route does what live.cancel_turn repeats.
+    body = inspect.getsource(history.cancel_thread_turn)
+    for step in (
+        "mark_cancelling",
+        "discard",
+        "mark_turn_stopped",
+        "cancel_stream",
+        "session_executions",
+    ):
+        assert step in body

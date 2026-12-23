@@ -43,6 +43,9 @@ class ServerRuntime:
         from .minutes import Minutes
 
         self.minutes = Minutes(self)
+        from .live import Live
+
+        self.live = Live(self)
         self.alerts = Alerts(self)
         self.admin_log = AdminLog(self)
         self.knowledge_log = KnowledgeLog(self)
@@ -81,6 +84,7 @@ class ServerRuntime:
         self.releases.ensure_schema()
         self.departments.store.ensure_schema()
         self.minutes.ensure_schema()
+        self.live.ensure_schema()
         self.knowledge.ensure_schema()
         self.alerts.ensure_schema()
         self.admin_log.ensure_schema()

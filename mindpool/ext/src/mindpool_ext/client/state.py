@@ -53,6 +53,9 @@ class ClientState:
     relay_secret: str = ""
     # Conversation (thread) id → registered work session and its call ticket.
     sessions: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The employee chose to follow this computer's running conversations on the
+    # company web page (work mode, where the company allows it).
+    live_share: bool = False
 
     @property
     def locked(self) -> bool:
@@ -144,6 +147,8 @@ def public_view(state: ClientState, server_url: str) -> dict[str, Any]:
             "watermark": bool(bundle.get("watermark", False)),
             "banner": bool(bundle.get("banner", False)),
             "banner_text": str(bundle.get("banner_text") or ""),
+            # From servers 1.13.0: the employee may share running conversations to the web.
+            "live_view": bool(bundle.get("live_view", False)),
         }
         if bundle
         else None,

@@ -158,6 +158,11 @@ class WorkPolicy(BaseModel):
         "screenshot shows whose it is.",
     )
     banner: bool = Field(default=True, description="Work mode: a strip at the top of every page.")
+    live_view: bool = Field(
+        default=True,
+        description="Work mode: employees may turn on watching their running conversations on "
+        "the company web page (each employee decides on their own computer; off there by default).",
+    )
     banner_text: str = Field(
         default="", max_length=200, description="Text of the strip; empty for the built-in one."
     )
@@ -397,6 +402,7 @@ def _mode_fields(policy: WorkPolicy, user_id: int) -> dict[str, Any]:
             "watermark": policy.watermark,
             "banner": policy.banner,
             "banner_text": policy.banner_text,
+            "live_view": policy.live_view,
         }
     own = policy.own_keys_for(user_id)
     return {

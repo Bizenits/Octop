@@ -69,6 +69,7 @@ def rt(tmp_path):
     rt.ops.ensure_schema()
     rt.collab.ensure_schema()
     rt.minutes.ensure_schema()
+    rt.live.ensure_schema()
     rt.twins.ensure_schema()
     return rt
 

@@ -82,6 +82,7 @@ describe("mindpool items by role", () => {
     const { mindpoolNavItems } = await import("./sidebarNav");
     expect(mindpoolNavItems("server", null).map((i) => i.key)).toEqual([
       "mindpool-home",
+      "mindpool-live",
       "mindpool-records",
       "mindpool-profile",
       "mindpool-archives",

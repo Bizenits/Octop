@@ -142,6 +142,7 @@ export default function AdminPage() {
       watermark: v.watermark ?? true,
       banner: v.banner ?? true,
       banner_text: v.banner_text ?? "",
+      live_view: v.live_view ?? true,
       record_level: v.record_level,
       retention_days: v.retention_days ?? 365,
       redact_patterns: String(v.redact_patterns ?? "")
@@ -264,6 +265,9 @@ export default function AdminPage() {
       </Form.Item>
       <Form.Item name="banner_text" label={t("mindpool.marks.bannerText")} extra={t("mindpool.marks.bannerTextHint")}>
         <Input maxLength={200} />
+      </Form.Item>
+      <Form.Item name="live_view" label={t("mindpool.live.adminSwitch")} extra={t("mindpool.live.adminHint")} valuePropName="checked">
+        <Switch />
       </Form.Item>
       <Form.Item name="refresh_seconds" label={t("mindpool.admin.refresh")}>
         <InputNumber min={30} max={86400} style={{ width: 200 }} />

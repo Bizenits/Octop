@@ -45,6 +45,8 @@ DELETED = {
     "archives": ("mindpool_archives", ""),
     "exception": ("mindpool_person_exceptions", ""),
     "feishu": ("mindpool_feishu_users", ""),
+    "live": ("mindpool_live", ""),
+    "live_stops": ("mindpool_live_stops", ""),
 }
 # What stays without the person.
 ANONYMISED = {

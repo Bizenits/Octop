@@ -220,6 +220,22 @@ async def sync(request: Request, _: Any = Depends(current_user)) -> dict[str, An
     return rt.view()
 
 
+class LiveBody(BaseModel):
+    enabled: bool = Field(description="Show this computer's running conversations on the web.")
+
+
+@router.put("/live", summary="Turn the live view on the company web page on or off")
+async def set_live(body: LiveBody, request: Request, _: Any = Depends(current_user)) -> Any:
+    rt = _rt(request)
+    if body.enabled and not rt.live.allowed():
+        return JSONResponse(
+            status_code=409,
+            content={"message": "公司没有开放实时查看，或这台电脑还没连上公司"},
+        )
+    rt.live.set_enabled(body.enabled)
+    return rt.view()
+
+
 class ServerBody(BaseModel):
     server_url: str = Field(min_length=8, max_length=300, description="https://ai.example.com")
 

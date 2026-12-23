@@ -351,7 +351,12 @@ def prepare(records: list[dict[str, Any]], bundle: dict[str, Any]) -> list[dict[
     return out
 
 
-def timeline_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def timeline_turns(
+    rows: list[dict[str, Any]],
+    question_cap: int = 300,
+    answer_cap: int = 300,
+    args_cap: int = 200,
+) -> list[dict[str, Any]]:
     """Turns of the given message rows (oldest first), each with its steps in order.
 
     For the project's timeline; nothing is uploaded. The newest turn may still
@@ -367,7 +372,7 @@ def timeline_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             question, _ = _text_and_reasoning(d.get("content"))
             cur = {
                 "thread_id": tid,
-                "question": question[:300],
+                "question": question[:question_cap],
                 "started_at": int(r["created_at"]),
                 "ended_at": int(r["created_at"]),
                 "steps": [],
@@ -381,13 +386,13 @@ def timeline_turns(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if r["role"] == "ai":
             text, _ = _text_and_reasoning(d.get("content"))
             if text:
-                cur["answer"] = text[:300]
+                cur["answer"] = text[:answer_cap]
             for call in d.get("tool_calls") or []:
                 cur["steps"].append(
                     {
                         "id": str(call.get("id") or ""),
                         "tool": str(call.get("name") or ""),
-                        "args": _args_text(call.get("args"))[:200],
+                        "args": _args_text(call.get("args"))[:args_cap],
                         "status": "running",
                         "at": int(r["created_at"]),
                     }

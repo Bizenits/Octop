@@ -14,6 +14,7 @@ import ClientCatalogCard from "../Catalog/ClientCatalogCard";
 import ShareSkillsCard from "../Ops/ShareSkillsCard";
 import StatusBar from "./StatusBar";
 import { useWorkStatus } from "./useWorkStatus";
+import ShareSwitch from "../Live/ShareSwitch";
 import styles from "./work.module.less";
 import { SourceTag } from "../Departments/ExceptionsPanel";
 
@@ -238,6 +239,11 @@ export default function WorkModePage() {
         <ClientCatalogCard status={status} onChange={reload} className={styles.card} />
       ) : null}
       {status && s === "enrolled" ? <ShareSkillsCard className={styles.card} /> : null}
+      {status && !personal && (s === "enrolled" || s === "offline") ? (
+        <div className={styles.card}>
+          <ShareSwitch live={status.live} serverUrl={status.server_url} onChange={reload} />
+        </div>
+      ) : null}
     </PageShell>
   );
 }

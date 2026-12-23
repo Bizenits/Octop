@@ -81,6 +81,9 @@ class ClientRuntime:
         self.rules = CompanyRules(self)
         self.tools = CompanyTools(self)
         self.dlp_notices = DlpNotices()
+        from .live import LiveShare
+
+        self.live = LiveShare(self)
 
     # ── lifecycle ─────────────────────────────────────────────────────────
 
@@ -114,8 +117,11 @@ class ClientRuntime:
             # session header installed above.
             await self.apply_bundle()
         self._task = asyncio.create_task(self._loop(), name="mindpool-client")
+        if self.mode == "work":
+            self.live.start()
 
     async def stop(self) -> None:
+        await self.live.stop()
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -150,7 +156,9 @@ class ClientRuntime:
         return self._relay_http
 
     def view(self) -> dict[str, Any]:
-        return public_view(self.state, self.server_url)
+        out = public_view(self.state, self.server_url)
+        out["live"] = self.live.view()
+        return out
 
     def kick(self) -> None:
         self._last_bundle_at = NEVER

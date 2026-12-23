@@ -53,6 +53,8 @@ export interface ClientStatus {
     watermark?: boolean;
     banner?: boolean;
     banner_text?: string;
+    /** Work mode, servers from 1.13.0: the employee may share running conversations to the web. */
+    live_view?: boolean;
     /** Connector kinds allowed in work mode; null: all. */
     connectors?: string[] | null;
     command_guard?: CommandGuard;
@@ -65,6 +67,8 @@ export interface ClientStatus {
   last_sync_at: number;
   last_error: string;
   events_sent: number;
+  /** Live view on the web (clients from 1.13.0). */
+  live?: import("../Live/api").ClientLive;
 }
 
 export type CatalogKind = "skill_package" | "expert";
@@ -236,6 +240,7 @@ export interface WorkPolicy {
   watermark?: boolean;
   banner?: boolean;
   banner_text?: string;
+  live_view?: boolean;
   record_level: RecordLevel;
   retention_days: number;
   redact_patterns: string[];

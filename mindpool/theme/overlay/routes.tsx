@@ -30,6 +30,7 @@ export const MINDPOOL_PAGES: { path: string; key: string }[] = [
   { path: "/mindpool/team", key: "mindpool-team" },
   { path: "/mindpool/devices", key: "mindpool-devices" },
   { path: "/mindpool/feishu", key: "mindpool-devices" },
+  { path: "/mindpool/live", key: "mindpool-live" },
   { path: "/mindpool/archives", key: "mindpool-archives" },
   { path: "/mindpool/shared", key: "mindpool-archives" },
   { path: "/mindpool/mode", key: "mindpool-mode" },
@@ -49,6 +50,7 @@ const TeamPage = lazy(() => import("../src/Departments/TeamPage"));
 const MyDevicesPage = lazy(() => import("../src/ServerAdmin/MyDevicesPage"));
 const ArchivesPage = lazy(() => import("../src/Collab/ArchivesPage"));
 const FeishuPage = lazy(() => import("../src/Minutes/FeishuPage"));
+const LivePage = lazy(() => import("../src/Live/LivePage"));
 const SharedPage = lazy(() => import("../src/Collab/SharedPage"));
 const ModeSwitchPage = lazy(() => import("../src/ModeSwitch"));
 
@@ -86,6 +88,7 @@ export const routeConfigs: RouteConfig[] = [
   { path: "/mindpool/devices", element: <MyDevicesPage /> },
   { path: "/mindpool/archives", element: <ArchivesPage /> },
   { path: "/mindpool/feishu", element: <FeishuPage /> },
+  { path: "/mindpool/live", element: <LivePage /> },
   { path: "/mindpool/shared/:token", element: <SharedPage /> },
   { path: "/mindpool/mode", element: <ModeSwitchPage /> },
   ...upstreamRouteConfigs.map((rc) =>

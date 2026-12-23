@@ -6,7 +6,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { app, BrowserWindow, dialog, net } from "electron";
+import { readLoginShellEnv } from "../../../desktop/src/main/supervisor/shell-env";
 import {
+  applyModeEnv,
   modeEnv,
   parsePreset,
   parseSavedMode,
@@ -85,13 +87,36 @@ app.setName("Mindpool");
 app.setPath("userData", join(mindpoolDir, mode));
 remember(mode);
 
-const launchServerUrl = process.env.MINDPOOL_SERVER_URL ?? "";
+const launchServerUrl = process.env.MINDPOOL_SERVER_URL || process.env.MINDPOOL_LAUNCH_SERVER_URL || "";
 const workHome =
   (process.env.MINDPOOL_WORK_HOME ?? "").trim() || join(homedir(), ".octop-work");
 
-for (const [key, value] of Object.entries(modeEnv(mode, { home: homedir(), env: process.env, preset }))) {
-  if (value === undefined) delete process.env[key];
-  else process.env[key] = value;
+function refuseSharedHome(err: unknown): never {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error("[mindpool] refusing to start:", message);
+  dialog.showErrorBox(
+    "Mindpool 无法启动",
+    `${message}\n\n为避免两种模式的数据混在一起，已停止启动。请检查环境变量 OCTOP_HOME 和 MINDPOOL_WORK_HOME。`,
+  );
+  process.exit(1);
+}
+
+try {
+  applyModeEnv(mode, { home: homedir(), env: process.env, preset });
+} catch (err) {
+  refuseSharedHome(err);
+}
+if (mode === "personal" && !process.env.OCTOP_HOME && process.platform !== "win32") {
+  // With no OCTOP_HOME here the upstream shell takes the login shell's, read
+  // the same way once its window is up. This read starts first. It must stay
+  // asynchronous: a synchronous one never returns in a relaunched process.
+  void readLoginShellEnv(process.env.SHELL).then((shell) => {
+    try {
+      modeEnv(mode, { home: homedir(), env: process.env, preset, personalHome: shell.OCTOP_HOME });
+    } catch (err) {
+      refuseSharedHome(err);
+    }
+  });
 }
 // The extension reports this to the company server (enrollment, every call).
 process.env.MINDPOOL_VERSION = productVersion();
